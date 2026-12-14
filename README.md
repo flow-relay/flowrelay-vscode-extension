@@ -3,7 +3,7 @@
 Flow Relay for VS Code brings async handoff generation, project context and multi-tenant AI insights directly into your editor (VS Code, Cursor and the Antigravity IDE). The Antigravity App and CLI connect through the Flow Relay MCP server instead.
 
 - Extension id: flowrelay.flowrelay
-- Current version: 1.11.3
+- Current version: 1.11.4
 
 ## Key Features
 
@@ -145,3 +145,5 @@ npm run package
 Copyright © 2026 Adriano Sorbello ([@atrisorb](https://github.com/atrisorb)). All rights reserved.
 
 Distributed under the GNU Affero General Public License v3.0 or later (AGPL-3.0-or-later). See [LICENSE](LICENSE) for more information.
+
+The panels bundle the Geist, Geist Mono and Rubik fonts, which are distributed under the SIL Open Font License 1.1 – see `media/fonts/OFL-Geist.txt` and `media/fonts/OFL-Rubik.txt`.

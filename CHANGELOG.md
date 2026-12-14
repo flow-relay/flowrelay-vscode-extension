@@ -2,6 +2,11 @@
 
 All notable changes to the Flow Relay VS Code extension.
 
+## 1.11.4 – 2026-12-14
+
+### Added
+- The package ships the SIL Open Font License text of the bundled Geist, Geist Mono and Rubik fonts next to the font files.
+
 ## 1.11.3 – 2026-11-30
 
 ### Changed

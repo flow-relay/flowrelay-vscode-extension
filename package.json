@@ -2,7 +2,7 @@
   "name": "flowrelay",
   "displayName": "Flow Relay",
   "description": "Context handoffs, project briefs and work tracking across your team's tools.",
-  "version": "1.11.3",
+  "version": "1.11.4",
   "publisher": "flowrelay",
   "license": "AGPL-3.0-or-later",
   "author": "Adriano Sorbello (atrisorb) <https://github.com/atrisorb>",
