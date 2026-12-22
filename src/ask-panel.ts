@@ -79,7 +79,7 @@ export class AskPanel {
   }
 
   static refresh(): void {
-    void AskPanel.current?.sendState();
+    if (AskPanel.current && !AskPanel.current.controller) void AskPanel.current.sendState();
   }
 
   private readonly panel: vscode.WebviewPanel;
@@ -127,7 +127,7 @@ export class AskPanel {
   }
 
   private post(message: unknown): void {
-    void this.panel.webview.postMessage(message);
+    if (AskPanel.current === this) void this.panel.webview.postMessage(message);
   }
 
   private async sendState(): Promise<void> {

@@ -11,6 +11,7 @@ import { SOURCES, SOURCE_NAMES, sourceSlug } from './filter-data';
 
 export interface WorkspaceSnapshot {
   tenant: TenantContext | null;
+  error: string | null;
   activeProjectId: string | null;
 }
 
@@ -35,6 +36,14 @@ function makeInfoItem(
   if (tooltip) item.tooltip = tooltip;
   if (command) item.command = command;
   return item;
+}
+
+function unloadedItems(snapshot: WorkspaceSnapshot): vscode.TreeItem[] {
+  if (!snapshot.error) return [makeInfoItem('Loading workspace context...', 'sync~spin')];
+  return [
+    makeInfoItem(`Error: ${snapshot.error}`, 'error', snapshot.error),
+    makeInfoItem('Try again', 'refresh', undefined, { command: 'flowrelay.refreshSidebar', title: 'Refresh Sidebar' }),
+  ];
 }
 
 // ── Workspace Tree ───────────────────────────────────────────────────
@@ -68,7 +77,7 @@ export class WorkspaceProvider implements vscode.TreeDataProvider<vscode.TreeIte
 
     const snapshot = this.getWorkspaceSnapshot();
     if (!snapshot.tenant) {
-      return [makeInfoItem('Loading workspace context...', 'sync~spin')];
+      return unloadedItems(snapshot);
     }
 
     const tenant = snapshot.tenant;
@@ -163,7 +172,7 @@ export class HandoffsProvider implements vscode.TreeDataProvider<vscode.TreeItem
 
     const snapshot = this.getWorkspaceSnapshot();
     if (!snapshot.tenant) {
-      return [makeInfoItem('Loading workspace context...', 'sync~spin')];
+      return unloadedItems(snapshot);
     }
 
     const activeProject = getActiveProject(snapshot);
@@ -256,7 +265,7 @@ export class IntegrationsProvider implements vscode.TreeDataProvider<vscode.Tree
 
     const snapshot = this.getWorkspaceSnapshot();
     if (!snapshot.tenant) {
-      return [makeInfoItem('Loading workspace context...', 'sync~spin')];
+      return unloadedItems(snapshot);
     }
 
     const activeProject = getActiveProject(snapshot);

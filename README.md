@@ -3,7 +3,7 @@
 Flow Relay for VS Code brings async handoff generation, project context and multi-tenant AI insights directly into your editor (VS Code, Cursor and the Antigravity IDE). The Antigravity App and CLI connect through the Flow Relay MCP server instead.
 
 - Extension id: flowrelay.flowrelay
-- Current version: 1.11.4
+- Current version: 1.11.5
 
 ## Key Features
 

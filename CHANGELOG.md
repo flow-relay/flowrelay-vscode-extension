@@ -2,6 +2,18 @@
 
 All notable changes to the Flow Relay VS Code extension.
 
+## 1.11.5 – 2026-12-22
+
+### Fixed
+- The sidebar shows the error and a "Try again" entry when Flow Relay cannot be reached at startup, instead of loading forever.
+- Commands open faster: they reuse the project list loaded in the last five minutes and refresh only the views the command changed.
+- Generations stop waiting when the job is cancelled, and a rate limit or a short network fault no longer loses a running one.
+- Opening the same handoff or insight twice no longer writes its text twice into the same editor.
+- Accented and other multi-byte characters are read correctly in long answers, and a connection that drops halfway reports an error instead of hanging.
+- Changing `flowrelay.apiBaseUrl` takes effect at once, without reloading the window.
+- What-if questions wait up to 70 seconds instead of 30.
+- The Ask panel follows the project chosen from the command palette.
+
 ## 1.11.4 – 2026-12-14
 
 ### Added
