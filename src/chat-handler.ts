@@ -5,6 +5,7 @@
  * Licensed under GNU Affero General Public License v3.0 or later (AGPL-3.0-or-later)
  */
 
+import { needsNewKey } from './api';
 import { ChatTextFormatter, RefIndex, collectSources } from './ask-markdown';
 import type { AskTierChoice } from './ask-stream';
 import { runAskTurn, type AskStreamApi } from './ask-turn';
@@ -28,6 +29,7 @@ export interface ChatProject {
 export interface ChatDeps {
   getApi(): AskStreamApi | null;
   getProject(): Promise<ChatProject | null>;
+  apiKeysUrl(): string;
   toUri(value: string): unknown;
 }
 
@@ -72,11 +74,23 @@ export async function handleChatRequest(
   const question = request.prompt.trim();
   const api = deps.getApi();
   if (!api) {
-    stream.markdown('Set your Flow Relay API key to ask questions.');
+    stream.markdown('Set the Flow Relay API key of your project to ask questions. Create it in Settings > API keys on flowrelay.it.');
     stream.button({ command: 'flowrelay.setApiKey', title: 'Set API key' });
     return {};
   }
-  const project = await deps.getProject();
+  const failure = (error: { message: string }) => {
+    if (needsNewKey(error)) {
+      stream.button({ command: 'vscode.open', title: 'Open API keys', arguments: [deps.toUri(deps.apiKeysUrl())] });
+      stream.button({ command: 'flowrelay.setApiKey', title: 'Set API key' });
+    }
+    return { message: error.message };
+  };
+  let project: ChatProject | null;
+  try {
+    project = await deps.getProject();
+  } catch (err) {
+    return { errorDetails: failure(err as Error) };
+  }
   if (!project) {
     stream.markdown('Choose a project first. Flow Relay answers from the project you pick.');
     stream.button({ command: 'flowrelay.selectProject', title: 'Choose project' });
@@ -90,6 +104,7 @@ export async function handleChatRequest(
     return { errorDetails: { message: 'Questions are capped at 4000 characters.' } };
   }
 
+  const { id: projectId, webUrl } = project;
   const controller = new AbortController();
   const subscription = token.onCancellationRequested(() => controller.abort());
   if (token.isCancellationRequested) controller.abort();
@@ -107,10 +122,10 @@ export async function handleChatRequest(
     const result = await runAskTurn(
       api,
       {
-        projectId: project.id,
+        projectId,
         question,
         tier: (request.command && COMMAND_TIERS[request.command]) || 'auto',
-        threadId: findThreadId(context, project.id),
+        threadId: findThreadId(context, projectId),
         signal: controller.signal,
       },
       (event) => {
@@ -132,13 +147,13 @@ export async function handleChatRequest(
             break;
           case 'connect.required':
             write(`\n\n> ${CONNECT_TEXT[event.reason](event.name)}\n\n`);
-            stream.button({ command: 'vscode.open', title: 'Open project', arguments: [deps.toUri(project.webUrl)] });
+            stream.button({ command: 'vscode.open', title: 'Open project', arguments: [deps.toUri(webUrl)] });
             break;
           case 'approval.required':
             write(
               `\n\n> Flow Relay wants to run \`${event.tool}\` on ${event.server}. Approve it in the Flow Relay web or mobile app, then ask again.\n\n`,
             );
-            stream.button({ command: 'vscode.open', title: 'Open project', arguments: [deps.toUri(project.webUrl)] });
+            stream.button({ command: 'vscode.open', title: 'Open project', arguments: [deps.toUri(webUrl)] });
             break;
           default:
             break;
@@ -147,9 +162,9 @@ export async function handleChatRequest(
     );
     write(formatter.flush());
 
-    const metadata = result.threadId ? { threadId: result.threadId, projectId: project.id } : undefined;
+    const metadata = result.threadId ? { threadId: result.threadId, projectId } : undefined;
     if (result.status === 'aborted' || result.status === 'cancelled') return { metadata };
-    if (result.error && !wrote) return { metadata, errorDetails: { message: result.error.message } };
+    if (result.error && !wrote) return { metadata, errorDetails: failure(result.error) };
 
     if (!wrote && result.content) write(formatter.push(result.content) + formatter.flush());
     const sources = collectSources(index, result.citations);
@@ -161,7 +176,7 @@ export async function handleChatRequest(
       write(`\n\n**Sources**\n\n${lines.join('\n')}\n`);
       for (const s of sources) if (s.url) stream.reference(deps.toUri(s.url));
     }
-    if (result.error) return { metadata, errorDetails: { message: result.error.message } };
+    if (result.error) return { metadata, errorDetails: failure(result.error) };
     return { metadata };
   } finally {
     subscription.dispose();

@@ -2,6 +2,20 @@
 
 All notable changes to the Flow Relay VS Code extension.
 
+## 1.12.0 – 2026-12-26
+
+### Added
+- The project of your API key is selected automatically and the extension tells you which one it is. `Flow Relay: Choose Project` no longer offers "No project" when the key reaches a single project.
+- A key that is no longer supported or has expired shows a clear message with **Open API keys** and **Set API key** buttons, in notifications, the sidebar, the Ask panel and the editor chat.
+
+### Changed
+- API keys are scoped to one project. Create a key for your project in Settings > API keys on flowrelay.it: keys created before this change no longer work and must be replaced.
+- When a key does not allow an action (another project, an account-wide view such as the portfolio or a read-only key), the extension shows the reason given by Flow Relay.
+- The setup prompt, the walkthrough and the sidebar welcome messages explain that a key works on one project.
+
+### Fixed
+- A command stops after the error when the project cannot be loaded, instead of asking you to choose or create a project.
+
 ## 1.11.5 – 2026-12-22
 
 ### Fixed

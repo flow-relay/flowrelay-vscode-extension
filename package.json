@@ -2,7 +2,7 @@
   "name": "flowrelay",
   "displayName": "Flow Relay",
   "description": "Context handoffs, project briefs and work tracking across your team's tools.",
-  "version": "1.11.5",
+  "version": "1.12.0",
   "publisher": "flowrelay",
   "license": "AGPL-3.0-or-later",
   "author": "Adriano Sorbello (atrisorb) <https://github.com/atrisorb>",
@@ -280,22 +280,22 @@
     "viewsWelcome": [
       {
         "view": "flowrelay.workspace",
-        "contents": "Connect your Flow Relay account to see your workspaces and the active project here.\n[Set API key](command:flowrelay.setApiKey)\nCreate a key in [Settings > Connections](https://www.flowrelay.it/settings#connections) on flowrelay.it. New here? [Open the getting started guide](command:flowrelay.getStarted).",
+        "contents": "Connect your Flow Relay account to see the project of your API key here.\n[Set API key](command:flowrelay.setApiKey)\nCreate a key for one project in [Settings > API keys](https://www.flowrelay.it/settings#api-keys) on flowrelay.it: the extension works on that project. New here? [Open the getting started guide](command:flowrelay.getStarted).",
         "when": "!flowrelay.hasApiKey"
       },
       {
         "view": "flowrelay.myWork",
-        "contents": "Connect your Flow Relay account to see the items assigned to you here.\n[Set API key](command:flowrelay.setApiKey)\nCreate a key in [Settings > Connections](https://www.flowrelay.it/settings#connections) on flowrelay.it. New here? [Open the getting started guide](command:flowrelay.getStarted).",
+        "contents": "Connect your Flow Relay account to see the items assigned to you here.\n[Set API key](command:flowrelay.setApiKey)\nCreate a key for one project in [Settings > API keys](https://www.flowrelay.it/settings#api-keys) on flowrelay.it: the extension works on that project. New here? [Open the getting started guide](command:flowrelay.getStarted).",
         "when": "!flowrelay.hasApiKey"
       },
       {
         "view": "flowrelay.handoffs",
-        "contents": "Connect your Flow Relay account to see the latest handoffs of your project here.\n[Set API key](command:flowrelay.setApiKey)\nCreate a key in [Settings > Connections](https://www.flowrelay.it/settings#connections) on flowrelay.it. New here? [Open the getting started guide](command:flowrelay.getStarted).",
+        "contents": "Connect your Flow Relay account to see the latest handoffs of your project here.\n[Set API key](command:flowrelay.setApiKey)\nCreate a key for one project in [Settings > API keys](https://www.flowrelay.it/settings#api-keys) on flowrelay.it: the extension works on that project. New here? [Open the getting started guide](command:flowrelay.getStarted).",
         "when": "!flowrelay.hasApiKey"
       },
       {
         "view": "flowrelay.integrations",
-        "contents": "Connect your Flow Relay account to see the tools your project follows here.\n[Set API key](command:flowrelay.setApiKey)\nCreate a key in [Settings > Connections](https://www.flowrelay.it/settings#connections) on flowrelay.it. New here? [Open the getting started guide](command:flowrelay.getStarted).",
+        "contents": "Connect your Flow Relay account to see the tools your project follows here.\n[Set API key](command:flowrelay.setApiKey)\nCreate a key for one project in [Settings > API keys](https://www.flowrelay.it/settings#api-keys) on flowrelay.it: the extension works on that project. New here? [Open the getting started guide](command:flowrelay.getStarted).",
         "when": "!flowrelay.hasApiKey"
       }
     ],
@@ -303,12 +303,12 @@
       {
         "id": "flowrelay.getStarted",
         "title": "Get started with Flow Relay",
-        "description": "Connect your account, pick a project and bring handoffs, Ask and your work into the editor.",
+        "description": "Connect a project and bring handoffs, Ask and your work into the editor.",
         "steps": [
           {
             "id": "connect",
             "title": "Connect your account",
-            "description": "Flow Relay reads the tools your team already uses and writes handoffs you can cite. Create an API key in Settings > Connections on flowrelay.it, then paste it here. It stays in the editor secret storage.\n[Set API key](command:flowrelay.setApiKey)",
+            "description": "Flow Relay reads the tools your team already uses and writes handoffs you can cite. Create an API key for one project in [Settings > API keys](https://www.flowrelay.it/settings#api-keys) on flowrelay.it, then paste it here. The extension works on that project. It stays in the editor secret storage.\n[Set API key](command:flowrelay.setApiKey)",
             "media": {
               "image": {
                 "light": "media/pebble-bot.svg",
@@ -322,8 +322,8 @@
           },
           {
             "id": "project",
-            "title": "Choose a project",
-            "description": "Every command works on the active project. The status bar shows which one it is.\n[Choose a project](command:flowrelay.selectProject)",
+            "title": "Check your project",
+            "description": "An API key belongs to one project and Flow Relay selects it for you. Every command works on it and the status bar shows its name. To work on another project, set the key of that project.\n[Check the project](command:flowrelay.selectProject)",
             "media": {
               "image": {
                 "light": "media/pebble-bot.svg",
@@ -370,7 +370,7 @@
           {
             "id": "work",
             "title": "Pick up your work",
-            "description": "My work lists the items assigned to you across projects. Start one from the editor and Flow Relay links your commits to it.\n[Show my work](command:flowrelay.listMyWork)",
+            "description": "My work lists the items assigned to you in the project. Start one from the editor and Flow Relay links your commits to it.\n[Show my work](command:flowrelay.listMyWork)",
             "media": {
               "image": {
                 "light": "media/pebble-bot.svg",

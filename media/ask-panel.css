@@ -126,6 +126,7 @@ button.chip:hover { border-color: var(--accent); color: var(--ink); }
 .empty h2 { margin: 0 0 6px; font-size: 18px; font-weight: 600; letter-spacing: -0.015em; }
 .md strong, .md b { font-weight: 600; }
 .empty p { margin: 0 0 14px; color: var(--ink-muted); }
+.empty-a { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .examples { display: flex; flex-direction: column; gap: 8px; align-items: stretch; }
 .example { text-align: left; background: var(--surface-alt); border: 1px solid var(--border-soft); border-radius: 12px; padding: 9px 12px; font: inherit; color: var(--ink-soft); cursor: pointer; }
 .example:hover { border-color: var(--accent); color: var(--ink); }

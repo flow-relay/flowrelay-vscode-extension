@@ -20,7 +20,7 @@
   ];
   var isMac = /Mac|iPhone|iPad/.test(navigator.platform || '');
 
-  var state = { hasKey: false, project: null, busy: false, activeThreadId: null, threads: [], turns: [], lastTurn: null };
+  var state = { hasKey: false, project: null, loadError: null, busy: false, activeThreadId: null, threads: [], turns: [], lastTurn: null };
   var draft = { tier: 'auto', text: '' };
   var live = null;
   var statusText = '';
@@ -175,8 +175,19 @@
     var box = el('div', 'empty');
     if (!state.hasKey) {
       box.appendChild(el('h2', null, 'Connect Flow Relay'));
-      box.appendChild(el('p', null, 'Set your API key to ask questions about your projects.'));
+      box.appendChild(el('p', null, 'Create an API key for one project in Settings > API keys on flowrelay.it, then set it here to ask questions about that project.'));
       box.appendChild(button('btn primary', 'Set API key', function () { post({ type: 'setApiKey' }); }));
+    } else if (state.loadError) {
+      box.appendChild(el('h2', null, state.loadError.needsKey ? 'Set a new API key' : 'Your project did not load'));
+      box.appendChild(el('p', null, state.loadError.message));
+      var actions = el('div', 'empty-a');
+      if (state.loadError.needsKey) {
+        actions.appendChild(button('btn primary', 'Set API key', function () { post({ type: 'setApiKey' }); }));
+        actions.appendChild(button('btn secondary', 'Open API keys', function () { post({ type: 'openApiKeys' }); }));
+      } else {
+        actions.appendChild(button('btn primary', 'Try again', function () { post({ type: 'ready' }); }));
+      }
+      box.appendChild(actions);
     } else if (!state.project) {
       box.appendChild(el('h2', null, 'Choose a project'));
       box.appendChild(el('p', null, 'Flow Relay answers from the project you pick.'));
@@ -338,7 +349,7 @@
     switch (m.type) {
       case 'state':
         state = {
-          hasKey: !!m.hasKey, project: m.project, busy: !!m.busy, activeThreadId: m.activeThreadId,
+          hasKey: !!m.hasKey, project: m.project, loadError: m.loadError || null, busy: !!m.busy, activeThreadId: m.activeThreadId,
           threads: m.threads || [], turns: m.turns || [], lastTurn: m.lastTurn || null
         };
         if (!state.busy) live = null;

@@ -5,6 +5,7 @@
  * Licensed under GNU Affero General Public License v3.0 or later (AGPL-3.0-or-later)
  */
 
+import { FlowRelayApiError } from './api';
 import type { AskCitationRef, AskEvent, AskTier, AskTierChoice } from './ask-stream';
 
 export interface AskStreamApi {
@@ -67,7 +68,7 @@ export async function runAskTurn(
     );
   } catch (err) {
     result.status = 'failed';
-    result.error = { code: 'transport', message: (err as Error).message, retryable: true };
+    result.error = { code: (err instanceof FlowRelayApiError && err.code) || 'transport', message: (err as Error).message, retryable: true };
     return result;
   }
   if (input.signal.aborted) {

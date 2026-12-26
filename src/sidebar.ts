@@ -6,12 +6,13 @@
  */
 
 import * as vscode from 'vscode';
-import { FlowRelayAPI, MyWorkItem, TenantContext, TenantProject, WorkStatus } from './api';
+import { FlowRelayAPI, MyWorkItem, TenantContext, TenantProject, WorkStatus, needsNewKey } from './api';
+import { apiKeysUri } from './api-errors';
 import { SOURCES, SOURCE_NAMES, sourceSlug } from './filter-data';
 
 export interface WorkspaceSnapshot {
   tenant: TenantContext | null;
-  error: string | null;
+  error: Error | null;
   activeProjectId: string | null;
 }
 
@@ -38,10 +39,21 @@ function makeInfoItem(
   return item;
 }
 
+function errorItems(err: Error): vscode.TreeItem[] {
+  const items = [makeInfoItem(`Error: ${err.message}`, 'error', err.message)];
+  if (needsNewKey(err)) {
+    items.push(
+      makeInfoItem('Open API keys', 'link-external', undefined, { command: 'vscode.open', title: 'Open API keys', arguments: [apiKeysUri()] }),
+      makeInfoItem('Set API key', 'key', undefined, { command: 'flowrelay.setApiKey', title: 'Set API key' }),
+    );
+  }
+  return items;
+}
+
 function unloadedItems(snapshot: WorkspaceSnapshot): vscode.TreeItem[] {
   if (!snapshot.error) return [makeInfoItem('Loading workspace context...', 'sync~spin')];
   return [
-    makeInfoItem(`Error: ${snapshot.error}`, 'error', snapshot.error),
+    ...errorItems(snapshot.error),
     makeInfoItem('Try again', 'refresh', undefined, { command: 'flowrelay.refreshSidebar', title: 'Refresh Sidebar' }),
   ];
 }
@@ -89,17 +101,21 @@ export class WorkspaceProvider implements vscode.TreeDataProvider<vscode.TreeIte
     header.description = orgCount === 0
       ? 'Personal projects'
       : `Personal projects and ${orgCount} ${orgCount === 1 ? 'organization' : 'organizations'}`;
-    header.tooltip = orgCount === 0
-      ? 'Your API key reaches your personal projects.'
-      : `Your API key reaches your personal projects and ${tenant.organizations.map((org) => org.name).join(', ')}.`;
+    const singleProject = tenant.projects.length === 1 ? tenant.projects[0] : null;
+    if (singleProject) header.description = 'One project';
+    header.tooltip = singleProject
+      ? `Your API key is connected to ${singleProject.name}.`
+      : `Projects this API key reaches: ${tenant.projects.length}.`;
     header.iconPath = this.markIcon();
     items.push(header);
 
-    items.push(makeInfoItem(
-      `Projects you can open: ${tenant.projects.length}`,
-      'layers',
-      'Personal projects plus the organization projects of your teams.',
-    ));
+    if (!singleProject) {
+      items.push(makeInfoItem(
+        `Projects you can open: ${tenant.projects.length}`,
+        'layers',
+        'Personal projects plus the organization projects of your teams.',
+      ));
+    }
 
     if (activeProject) {
       const workspace = activeProject.project_type === 'organization'
@@ -133,6 +149,16 @@ export class WorkspaceProvider implements vscode.TreeDataProvider<vscode.TreeIte
           ? 'Create a personal project in Flow Relay or ask an organization admin to add you to a team.'
           : 'Create a project in Flow Relay to start.',
       ));
+    }
+
+    if (singleProject && activeProject) {
+      items.push(makeInfoItem(
+        'Work on another project...',
+        'key',
+        'Each API key works on one project. Set the key of the other project to switch.',
+        { command: 'flowrelay.setApiKey', title: 'Set API key' },
+      ));
+      return items;
     }
 
     items.push(makeInfoItem(
@@ -236,7 +262,7 @@ export class HandoffsProvider implements vscode.TreeDataProvider<vscode.TreeItem
         return item;
       });
     } catch (err) {
-      return [makeInfoItem(`Error: ${(err as Error).message}`, 'error')];
+      return errorItems(err as Error);
     }
   }
 }
@@ -333,7 +359,7 @@ export class IntegrationsProvider implements vscode.TreeDataProvider<vscode.Tree
         return item;
       });
     } catch (err) {
-      return [makeInfoItem(`Error: ${(err as Error).message}`, 'error')];
+      return errorItems(err as Error);
     }
   }
 }
@@ -398,7 +424,7 @@ export class MyWorkProvider implements vscode.TreeDataProvider<vscode.TreeItem> 
       if (items.length === 0) return [makeInfoItem('Nothing is assigned to you right now', 'check')];
       return items.map((item) => new WorkItemTreeItem(item));
     } catch (err) {
-      return [makeInfoItem(`Error: ${(err as Error).message}`, 'error')];
+      return errorItems(err as Error);
     }
   }
 }

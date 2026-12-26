@@ -6,7 +6,8 @@
  */
 
 import * as vscode from 'vscode';
-import { FlowRelayAPI, jobFailureText, Handoff, TenantProject, Insight, SourceFilter, AvailableFilters, FigmaGateInfo, MyWorkItem, SuggestionSummary, WorkItemRef, WorkStatus } from './api';
+import { FlowRelayAPI, apiKeysUrl, isKeyError, jobFailureText, needsNewKey, Handoff, TenantProject, Insight, SourceFilter, AvailableFilters, FigmaGateInfo, MyWorkItem, SuggestionSummary, WorkItemRef, WorkStatus } from './api';
+import { showApiError } from './api-errors';
 import {
   HandoffsProvider,
   IntegrationsProvider,
@@ -34,13 +35,17 @@ const CODE_SOURCES = ['github', 'gitlab', 'bitbucket', 'azure_devops'] as const;
 async function loadAvailableFilters(
   api: FlowRelayAPI,
   projectId: string,
-): Promise<{ filters: AvailableFilters; figma: FigmaGateInfo | null }> {
+): Promise<{ filters: AvailableFilters; figma: FigmaGateInfo | null } | null> {
   return vscode.window.withProgress(
     { location: vscode.ProgressLocation.Notification, title: 'Flow Relay: loading filter options...' },
     async () => {
       try {
         return await api.getHandoffFilters(projectId);
-      } catch {
+      } catch (err) {
+        if (isKeyError(err)) {
+          showApiError(err);
+          return null;
+        }
         return { filters: {}, figma: null };
       }
     },
@@ -159,7 +164,7 @@ export function activate(context: vscode.ExtensionContext) {
 
   let tenantLoadedAt = 0;
 
-  const refreshWorkspaceContext = async () => {
+  const refreshWorkspaceContext = async (announce = true) => {
     if (!api) {
       snapshot = { tenant: null, error: null, activeProjectId: null };
       void vscode.commands.executeCommand('setContext', 'flowrelay.hasProject', false);
@@ -167,7 +172,7 @@ export function activate(context: vscode.ExtensionContext) {
     }
 
     const tenant = await api.listProjects().catch((err: Error) => {
-      if (!snapshot.tenant) snapshot = { ...snapshot, error: err.message };
+      if (!snapshot.tenant || needsNewKey(err)) snapshot = { ...snapshot, tenant: null, error: err };
       throw err;
     });
     tenantLoadedAt = Date.now();
@@ -175,10 +180,16 @@ export function activate(context: vscode.ExtensionContext) {
 
     if (activeProjectId && !tenant.projects.some((project) => project.id === activeProjectId)) {
       activeProjectId = null;
-      await context.globalState.update(ACTIVE_PROJECT_KEY, null);
     }
+    const connected = !activeProjectId && tenant.projects.length === 1 ? tenant.projects[0] : null;
+    if (connected) activeProjectId = connected.id;
 
+    const changed = activeProjectId !== snapshot.activeProjectId;
     snapshot = { tenant, error: null, activeProjectId };
+    if (changed) await context.globalState.update(ACTIVE_PROJECT_KEY, activeProjectId);
+    if (connected && announce) {
+      vscode.window.showInformationMessage(`Your Flow Relay API key is connected to ${connected.name}.`);
+    }
     void vscode.commands.executeCommand('setContext', 'flowrelay.hasProject', !!activeProjectId);
   };
 
@@ -287,19 +298,20 @@ export function activate(context: vscode.ExtensionContext) {
     void refreshBranchItem();
   };
 
-  const refreshAll = async (showErrors = false) => {
+  const refreshAll = async (showErrors = false, announce = true) => {
     try {
-      await refreshWorkspaceContext();
+      await refreshWorkspaceContext(announce);
     } catch (err) {
-      if (showErrors) {
-        vscode.window.showErrorMessage(`Failed to load workspace context: ${(err as Error).message}`);
+      if (showErrors || needsNewKey(err)) {
+        showApiError(err, 'Failed to load workspace context');
       }
     }
     refreshViews();
   };
 
-  const ensureWorkspace = async () => {
+  const ensureWorkspace = async (): Promise<boolean> => {
     if (!snapshot.tenant || Date.now() - tenantLoadedAt > WORKSPACE_TTL_MS) await refreshAll(true);
+    return !!snapshot.tenant;
   };
 
   const ensureApi = async (): Promise<boolean> => {
@@ -347,7 +359,7 @@ export function activate(context: vscode.ExtensionContext) {
   void initApi()
     .then(() => refreshAll())
     .catch((err) => {
-      vscode.window.showErrorMessage(`Failed to initialize Flow Relay: ${(err as Error).message}`);
+      showApiError(err, 'Failed to initialize Flow Relay');
     });
 
   // ── Commands ─────────────────────────────────────────────────────
@@ -359,16 +371,23 @@ export function activate(context: vscode.ExtensionContext) {
     ),
     vscode.commands.registerCommand('flowrelay.setApiKey', async () => {
       const key = await vscode.window.showInputBox({
-        prompt: 'Enter your Flow Relay API key',
-        placeHolder: 'fr_...',
+        prompt: 'Paste the API key of the project to work on. Create one for that project in Settings > API keys on flowrelay.it.',
+        placeHolder: 'fr_... (one key works on one project)',
         password: true,
         validateInput: (v) => v.startsWith('fr_') ? null : 'API key must start with "fr_"',
       });
       if (key) {
         await context.secrets.store(SECRET_KEY, key);
         await initApi();
-        await refreshAll(true);
-        vscode.window.showInformationMessage('Flow Relay API key saved.');
+        await refreshAll(true, false);
+        AskPanel.refresh();
+        if (needsNewKey(snapshot.error)) return;
+        const projects = snapshot.tenant?.projects ?? [];
+        vscode.window.showInformationMessage(
+          projects.length === 1
+            ? `Flow Relay API key saved. It is connected to ${projects[0].name}.`
+            : 'Flow Relay API key saved.',
+        );
       }
     }),
   );
@@ -385,13 +404,14 @@ export function activate(context: vscode.ExtensionContext) {
 
       const activeProjectId = snapshot.activeProjectId;
 
-      const picks: Array<vscode.QuickPickItem & { projectId?: string | null }> = [
-        {
+      const picks: Array<vscode.QuickPickItem & { projectId?: string | null }> = [];
+      if (snapshot.tenant.projects.length !== 1) {
+        picks.push({
           label: `${activeProjectId ? '' : '$(check) '}No project`,
           description: 'Handoffs, insights and work items need a project',
           projectId: null,
-        },
-      ];
+        });
+      }
 
       let workspace: string | null = null;
       for (const project of sortProjects(snapshot.tenant.projects)) {
@@ -444,7 +464,7 @@ export function activate(context: vscode.ExtensionContext) {
         return;
       }
 
-      await ensureWorkspace();
+      if (!(await ensureWorkspace())) return;
       if (!(await promptForProjectContextIfNeeded())) return;
       if (!snapshot.activeProjectId) {
         vscode.window.showErrorMessage('A project must be selected to generate a handoff.');
@@ -469,7 +489,7 @@ export function activate(context: vscode.ExtensionContext) {
             handoffsProvider.refresh();
             vscode.window.showInformationMessage(`Handoff generated: ${handoff.title}`);
           } catch (err) {
-            vscode.window.showErrorMessage(`Failed: ${(err as Error).message}`);
+            showApiError(err, 'Failed');
           }
         },
       );
@@ -483,7 +503,7 @@ export function activate(context: vscode.ExtensionContext) {
         return;
       }
 
-      await ensureWorkspace();
+      if (!(await ensureWorkspace())) return;
       if (!(await promptForProjectContextIfNeeded())) return;
       if (!snapshot.activeProjectId) {
         vscode.window.showErrorMessage('A project must be selected to generate a handoff.');
@@ -492,6 +512,7 @@ export function activate(context: vscode.ExtensionContext) {
 
       const activeProject = getActiveProject();
       const available = await loadAvailableFilters(api!, snapshot.activeProjectId);
+      if (!available) return;
       const result = await openFilterPanel(context.extensionUri, available.filters, {
         title: 'Generate handoff',
         figmaGate: available.figma,
@@ -516,7 +537,7 @@ export function activate(context: vscode.ExtensionContext) {
             handoffsProvider.refresh();
             vscode.window.showInformationMessage(`Handoff generated: ${handoff.title}`);
           } catch (err) {
-            vscode.window.showErrorMessage(`Failed: ${(err as Error).message}`);
+            showApiError(err, 'Failed');
           }
         },
       );
@@ -529,7 +550,7 @@ export function activate(context: vscode.ExtensionContext) {
       if (!(await ensureApi())) {
         return;
       }
-      await ensureWorkspace();
+      if (!(await ensureWorkspace())) return;
       try {
         const channels = await api!.discordListChannels();
         if (channels.length === 0) {
@@ -549,7 +570,7 @@ export function activate(context: vscode.ExtensionContext) {
           vscode.window.showInformationMessage(`Selected channel #${selected.channel.name} (${selected.channel.id})`);
         }
       } catch (err) {
-        vscode.window.showErrorMessage(`Failed to list Discord channels: ${(err as Error).message}`);
+        showApiError(err, 'Failed to list Discord channels');
       }
     }),
   );
@@ -560,7 +581,7 @@ export function activate(context: vscode.ExtensionContext) {
       if (!(await ensureApi())) {
         return;
       }
-      await ensureWorkspace();
+      if (!(await ensureWorkspace())) return;
       try {
         const channels = await api!.discordListChannels();
         if (channels.length === 0) {
@@ -633,7 +654,7 @@ export function activate(context: vscode.ExtensionContext) {
           },
         );
       } catch (err) {
-        vscode.window.showErrorMessage(`Failed to send Discord message: ${(err as Error).message}`);
+        showApiError(err, 'Failed to send Discord message');
       }
     }),
   );
@@ -645,7 +666,7 @@ export function activate(context: vscode.ExtensionContext) {
         return;
       }
 
-      await ensureWorkspace();
+      if (!(await ensureWorkspace())) return;
 
       try {
         const handoffs = await api!.listHandoffs('active', 20, snapshot.activeProjectId);
@@ -669,7 +690,7 @@ export function activate(context: vscode.ExtensionContext) {
         );
         if (pick) showHandoffDocument(pick.handoff);
       } catch (err) {
-        vscode.window.showErrorMessage(`Failed: ${(err as Error).message}`);
+        showApiError(err, 'Failed');
       }
     }),
   );
@@ -681,7 +702,7 @@ export function activate(context: vscode.ExtensionContext) {
         return;
       }
 
-      await ensureWorkspace();
+      if (!(await ensureWorkspace())) return;
 
       try {
         const integrations = await api!.listIntegrations(snapshot.activeProjectId);
@@ -703,7 +724,7 @@ export function activate(context: vscode.ExtensionContext) {
         }));
         vscode.window.showQuickPick(items, { placeHolder: 'Connected integrations' });
       } catch (err) {
-        vscode.window.showErrorMessage(`Failed: ${(err as Error).message}`);
+        showApiError(err, 'Failed');
       }
     }),
   );
@@ -715,7 +736,7 @@ export function activate(context: vscode.ExtensionContext) {
         return;
       }
 
-      await ensureWorkspace();
+      if (!(await ensureWorkspace())) return;
 
       try {
         const resources = await api!.listUntrackedResources();
@@ -730,7 +751,7 @@ export function activate(context: vscode.ExtensionContext) {
         }));
         vscode.window.showQuickPick(items, { placeHolder: 'Untracked active resources' });
       } catch (err) {
-        vscode.window.showErrorMessage(`Failed: ${(err as Error).message}`);
+        showApiError(err, 'Failed');
       }
     }),
   );
@@ -741,7 +762,7 @@ export function activate(context: vscode.ExtensionContext) {
         return;
       }
 
-      await ensureWorkspace();
+      if (!(await ensureWorkspace())) return;
 
       try {
         const events = await api!.listEvents(undefined, 20, snapshot.activeProjectId);
@@ -770,7 +791,7 @@ export function activate(context: vscode.ExtensionContext) {
           await openMarkdown(content, true);
         }
       } catch (err) {
-        vscode.window.showErrorMessage(`Failed: ${(err as Error).message}`);
+        showApiError(err, 'Failed');
       }
     }),
   );
@@ -782,7 +803,7 @@ export function activate(context: vscode.ExtensionContext) {
         return;
       }
 
-      await ensureWorkspace();
+      if (!(await ensureWorkspace())) return;
 
       try {
         const handoffs = await api!.listHandoffs('active', 1, snapshot.activeProjectId);
@@ -792,7 +813,7 @@ export function activate(context: vscode.ExtensionContext) {
         }
         showHandoffDocument(handoffs[0]);
       } catch (err) {
-        vscode.window.showErrorMessage(`Failed: ${(err as Error).message}`);
+        showApiError(err, 'Failed');
       }
     }),
   );
@@ -801,7 +822,7 @@ export function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(
     vscode.commands.registerCommand('flowrelay.generateInsight', async () => {
       if (!(await ensureApi())) return;
-      await ensureWorkspace();
+      if (!(await ensureWorkspace())) return;
 
       if (!snapshot.activeProjectId) {
         const choice = await vscode.window.showWarningMessage(
@@ -858,6 +879,7 @@ export function activate(context: vscode.ExtensionContext) {
       }
 
       const available = await loadAvailableFilters(api!, snapshot.activeProjectId!);
+      if (!available) return;
       const filterResult = await openFilterPanel(context.extensionUri, available.filters, {
         title: `Generate ${selected.label.toLowerCase()}`,
         figmaGate: available.figma,
@@ -879,7 +901,7 @@ export function activate(context: vscode.ExtensionContext) {
             showInsightDocument(insight);
             vscode.window.showInformationMessage(`Insight generated: ${insight.title}`);
           } catch (err) {
-            vscode.window.showErrorMessage(`Failed to generate insight: ${(err as Error).message}`);
+            showApiError(err, 'Failed to generate insight');
           }
         },
       );
@@ -890,7 +912,7 @@ export function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(
     vscode.commands.registerCommand('flowrelay.generateReleaseNotes', async () => {
       if (!(await ensureApi())) return;
-      await ensureWorkspace();
+      if (!(await ensureWorkspace())) return;
 
       if (!snapshot.activeProjectId) {
         const choice = await vscode.window.showWarningMessage(
@@ -916,6 +938,7 @@ export function activate(context: vscode.ExtensionContext) {
       if (!stylePick) return;
 
       const available = await loadAvailableFilters(api!, snapshot.activeProjectId!);
+      if (!available) return;
       const repos = CODE_SOURCES.flatMap((source) =>
         (available.filters[source]?.projects ?? []).map((p) => ({
           label: p.label,
@@ -949,7 +972,7 @@ export function activate(context: vscode.ExtensionContext) {
             showInsightDocument(insight);
             vscode.window.showInformationMessage(`Release notes generated: ${insight.title}`);
           } catch (err) {
-            vscode.window.showErrorMessage(`Failed to generate release notes: ${(err as Error).message}`);
+            showApiError(err, 'Failed to generate release notes');
           }
         },
       );
@@ -960,7 +983,7 @@ export function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(
     vscode.commands.registerCommand('flowrelay.generatePlanReview', async () => {
       if (!(await ensureApi())) return;
-      await ensureWorkspace();
+      if (!(await ensureWorkspace())) return;
       if (!snapshot.activeProjectId) {
         vscode.window.showErrorMessage('Choose a project first to review its plan.');
         return;
@@ -975,7 +998,7 @@ export function activate(context: vscode.ExtensionContext) {
             showInsightDocument(insight);
             vscode.window.showInformationMessage(`Plan review ready: ${insight.title}`);
           } catch (err) {
-            vscode.window.showErrorMessage(`Failed to review the plan: ${(err as Error).message}`);
+            showApiError(err, 'Failed to review the plan');
           }
         },
       );
@@ -986,7 +1009,7 @@ export function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(
     vscode.commands.registerCommand('flowrelay.showEarnedValue', async () => {
       if (!(await ensureApi())) return;
-      await ensureWorkspace();
+      if (!(await ensureWorkspace())) return;
       if (!snapshot.activeProjectId) {
         vscode.window.showErrorMessage('Choose a project first to read its earned value.');
         return;
@@ -1009,7 +1032,7 @@ export function activate(context: vscode.ExtensionContext) {
         );
         if (pick) await vscode.env.clipboard.writeText(`${pick.label} – ${pick.description}`);
       } catch (err) {
-        vscode.window.showErrorMessage(`Failed to read earned value: ${(err as Error).message}`);
+        showApiError(err, 'Failed to read earned value');
       }
     }),
   );
@@ -1018,7 +1041,7 @@ export function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(
     vscode.commands.registerCommand('flowrelay.showRegister', async () => {
       if (!(await ensureApi())) return;
-      await ensureWorkspace();
+      if (!(await ensureWorkspace())) return;
       if (!snapshot.activeProjectId) {
         vscode.window.showErrorMessage('Choose a project first to read its register.');
         return;
@@ -1040,7 +1063,7 @@ export function activate(context: vscode.ExtensionContext) {
           { placeHolder: `Open register entries of ${activeProject.name}` },
         );
       } catch (err) {
-        vscode.window.showErrorMessage(`Failed to read the register: ${(err as Error).message}`);
+        showApiError(err, 'Failed to read the register');
       }
     }),
   );
@@ -1049,7 +1072,7 @@ export function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(
     vscode.commands.registerCommand('flowrelay.showForecast', async () => {
       if (!(await ensureApi())) return;
-      await ensureWorkspace();
+      if (!(await ensureWorkspace())) return;
       if (!snapshot.activeProjectId) {
         vscode.window.showErrorMessage('Choose a project first to forecast its plan.');
         return;
@@ -1099,7 +1122,7 @@ export function activate(context: vscode.ExtensionContext) {
           { placeHolder: `Forecast of ${activeProject.name} (${f.iterations} runs)` },
         );
       } catch (err) {
-        vscode.window.showErrorMessage(`Failed to forecast: ${(err as Error).message}`);
+        showApiError(err, 'Failed to forecast');
       }
     }),
   );
@@ -1108,7 +1131,7 @@ export function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(
     vscode.commands.registerCommand('flowrelay.createWorkItemFromSelection', async () => {
       if (!(await ensureApi())) return;
-      await ensureWorkspace();
+      if (!(await ensureWorkspace())) return;
       const editor = vscode.window.activeTextEditor;
       const selected = editor && !editor.selection.isEmpty ? editor.document.getText(editor.selection).trim() : '';
       if (!selected) {
@@ -1136,7 +1159,7 @@ export function activate(context: vscode.ExtensionContext) {
         const item = await api!.createWorkItem(snapshot.activeProjectId!, { title: title.trim(), description });
         vscode.window.showInformationMessage(`Created ${item.key}: ${item.title}`);
       } catch (err) {
-        vscode.window.showErrorMessage(`Failed to create the item: ${(err as Error).message}`);
+        showApiError(err, 'Failed to create the item');
       }
     }),
   );
@@ -1145,7 +1168,7 @@ export function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(
     vscode.commands.registerCommand('flowrelay.planWhatIf', async () => {
       if (!(await ensureApi())) return;
-      await ensureWorkspace();
+      if (!(await ensureWorkspace())) return;
       if (!snapshot.activeProjectId) {
         vscode.window.showErrorMessage('Choose a project first to ask about its plan.');
         return;
@@ -1179,7 +1202,7 @@ export function activate(context: vscode.ExtensionContext) {
         ];
         await vscode.window.showQuickPick(items, { placeHolder: r.explanation || 'What-if result. Nothing was saved.' });
       } catch (err) {
-        vscode.window.showErrorMessage(`Failed to answer the what-if: ${(err as Error).message}`);
+        showApiError(err, 'Failed to answer the what-if');
       }
     }),
   );
@@ -1188,7 +1211,7 @@ export function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(
     vscode.commands.registerCommand('flowrelay.applyTemplate', async () => {
       if (!(await ensureApi())) return;
-      await ensureWorkspace();
+      if (!(await ensureWorkspace())) return;
       if (!snapshot.activeProjectId) {
         vscode.window.showErrorMessage('Choose a project first to add a template to its plan.');
         return;
@@ -1211,7 +1234,7 @@ export function activate(context: vscode.ExtensionContext) {
         const created = await api!.applyTemplate(snapshot.activeProjectId!, pick.id, parent.trim() || undefined);
         vscode.window.showInformationMessage(`Added ${created} item${created === 1 ? '' : 's'} from ${pick.label}.`);
       } catch (err) {
-        vscode.window.showErrorMessage(`Failed to apply the template: ${(err as Error).message}`);
+        showApiError(err, 'Failed to apply the template');
       }
     }),
   );
@@ -1220,7 +1243,7 @@ export function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(
     vscode.commands.registerCommand('flowrelay.showApprovals', async () => {
       if (!(await ensureApi())) return;
-      await ensureWorkspace();
+      if (!(await ensureWorkspace())) return;
       if (!snapshot.activeProjectId) {
         vscode.window.showErrorMessage('Choose a project first to read its change requests.');
         return;
@@ -1242,12 +1265,12 @@ export function activate(context: vscode.ExtensionContext) {
           { placeHolder: `Change requests of ${activeProject.name}`, matchOnDescription: true },
         );
       } catch (err) {
-        vscode.window.showErrorMessage(`Failed to read the change requests: ${(err as Error).message}`);
+        showApiError(err, 'Failed to read the change requests');
       }
     }),
     vscode.commands.registerCommand('flowrelay.requestChange', async () => {
       if (!(await ensureApi())) return;
-      await ensureWorkspace();
+      if (!(await ensureWorkspace())) return;
       if (!snapshot.activeProjectId) {
         vscode.window.showErrorMessage('Choose a project first to ask for a change to its plan.');
         return;
@@ -1304,7 +1327,7 @@ export function activate(context: vscode.ExtensionContext) {
         await api!.requestChange(snapshot.activeProjectId!, { item: item.trim(), title: title.trim(), note: note.trim() || undefined, changes: { [field.key]: value } });
         vscode.window.showInformationMessage(`Change request sent to the approvers of ${activeProject.name}. Nothing changes until someone else approves it.`);
       } catch (err) {
-        vscode.window.showErrorMessage(`Failed to send the change request: ${(err as Error).message}`);
+        showApiError(err, 'Failed to send the change request');
       }
     }),
   );
@@ -1313,7 +1336,7 @@ export function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(
     vscode.commands.registerCommand('flowrelay.resolveSuggestion', async () => {
       if (!(await ensureApi())) return;
-      await ensureWorkspace();
+      if (!(await ensureWorkspace())) return;
       if (!snapshot.activeProjectId) {
         vscode.window.showErrorMessage('Choose a project first to read its suggestions.');
         return;
@@ -1348,12 +1371,12 @@ export function activate(context: vscode.ExtensionContext) {
         vscode.window.showInformationMessage(`Suggestion ${status}.`);
         refreshWork();
       } catch (err) {
-        vscode.window.showErrorMessage(`Failed to resolve the suggestion: ${(err as Error).message}`);
+        showApiError(err, 'Failed to resolve the suggestion');
       }
     }),
     vscode.commands.registerCommand('flowrelay.createRaidEntry', async () => {
       if (!(await ensureApi())) return;
-      await ensureWorkspace();
+      if (!(await ensureWorkspace())) return;
       if (!snapshot.activeProjectId) {
         vscode.window.showErrorMessage('Choose a project first to add to its register.');
         return;
@@ -1387,12 +1410,12 @@ export function activate(context: vscode.ExtensionContext) {
         });
         vscode.window.showInformationMessage(`Added ${kind.entry} #${number} to the register of ${activeProject.name}.`);
       } catch (err) {
-        vscode.window.showErrorMessage(`Failed to add the register entry: ${(err as Error).message}`);
+        showApiError(err, 'Failed to add the register entry');
       }
     }),
     vscode.commands.registerCommand('flowrelay.deleteWorkItem', async () => {
       if (!(await ensureApi())) return;
-      await ensureWorkspace();
+      if (!(await ensureWorkspace())) return;
       if (!snapshot.activeProjectId) {
         vscode.window.showErrorMessage('Choose a project first to delete one of its items.');
         return;
@@ -1412,12 +1435,12 @@ export function activate(context: vscode.ExtensionContext) {
         vscode.window.showInformationMessage(`Deleted ${ref.trim()} from ${activeProject.name}.`);
         refreshWork();
       } catch (err) {
-        vscode.window.showErrorMessage(`Failed to delete the item: ${(err as Error).message}`);
+        showApiError(err, 'Failed to delete the item');
       }
     }),
     vscode.commands.registerCommand('flowrelay.decideApproval', async () => {
       if (!(await ensureApi())) return;
-      await ensureWorkspace();
+      if (!(await ensureWorkspace())) return;
       if (!snapshot.activeProjectId) {
         vscode.window.showErrorMessage('Choose a project first to decide its change requests.');
         return;
@@ -1455,7 +1478,7 @@ export function activate(context: vscode.ExtensionContext) {
         vscode.window.showInformationMessage(`Change request ${status}.`);
         refreshWork();
       } catch (err) {
-        vscode.window.showErrorMessage(`Failed to decide the change request: ${(err as Error).message}`);
+        showApiError(err, 'Failed to decide the change request');
       }
     }),
   );
@@ -1464,13 +1487,13 @@ export function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(
     vscode.commands.registerCommand('flowrelay.showPortfolio', async () => {
       if (!(await ensureApi())) return;
-      await ensureWorkspace();
+      if (!(await ensureWorkspace())) return;
       const organizations = new Map<string, string>();
       for (const project of snapshot.tenant?.projects ?? []) {
         if (project.organization_id) organizations.set(project.organization_id, project.organization_name ?? 'Organization');
       }
       if (organizations.size === 0) {
-        vscode.window.showInformationMessage('The portfolio covers the projects of an organization: you have none yet.');
+        vscode.window.showInformationMessage('The portfolio covers the projects of an organization and this API key reaches none.');
         return;
       }
       let organizationId = [...organizations.keys()][0];
@@ -1512,7 +1535,7 @@ export function activate(context: vscode.ExtensionContext) {
           { placeHolder: `Portfolio of ${organizations.get(organizationId)}` },
         );
       } catch (err) {
-        vscode.window.showErrorMessage(`Failed to read the portfolio: ${(err as Error).message}`);
+        showApiError(err, 'Failed to read the portfolio');
       }
     }),
   );
@@ -1521,7 +1544,7 @@ export function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(
     vscode.commands.registerCommand('flowrelay.listInsights', async () => {
       if (!(await ensureApi())) return;
-      await ensureWorkspace();
+      if (!(await ensureWorkspace())) return;
 
       if (!snapshot.activeProjectId) {
         vscode.window.showErrorMessage('Choose a project first to list insights.');
@@ -1549,7 +1572,7 @@ export function activate(context: vscode.ExtensionContext) {
         );
         if (pick) showInsightDocument(pick.insight);
       } catch (err) {
-        vscode.window.showErrorMessage(`Failed to list insights: ${(err as Error).message}`);
+        showApiError(err, 'Failed to list insights');
       }
     }),
   );
@@ -1558,7 +1581,7 @@ export function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(
     vscode.commands.registerCommand('flowrelay.askProject', async () => {
       if (!(await ensureApi())) return;
-      await ensureWorkspace();
+      if (!(await ensureWorkspace())) return;
 
       if (!snapshot.activeProjectId) {
         vscode.window.showErrorMessage('Choose a project first to ask a question.');
@@ -1609,7 +1632,7 @@ export function activate(context: vscode.ExtensionContext) {
             : '';
         await openMarkdown(`# ${question.trim()}\n\n${result.answer}${sources}\n\n_Tier: ${result.tier}._\n`, false);
       } catch (err) {
-        vscode.window.showErrorMessage(`Could not answer: ${(err as Error).message}`);
+        showApiError(err, 'Could not answer');
       }
     }),
   );
@@ -1619,7 +1642,13 @@ export function activate(context: vscode.ExtensionContext) {
   const apiBaseUrl = () => vscode.workspace.getConfiguration('flowrelay').get<string>('apiBaseUrl', 'https://www.flowrelay.it');
   const loadAskProject = async () => {
     if (!api) return null;
-    if (!snapshot.tenant) await refreshAll(true);
+    if (!snapshot.tenant) {
+      try {
+        await refreshWorkspaceContext();
+      } finally {
+        refreshViews();
+      }
+    }
     const project = getActiveProject();
     return project ? { id: project.id, name: project.name, webUrl: projectWebUrl(project, apiBaseUrl()) } : null;
   };
@@ -1629,7 +1658,7 @@ export function activate(context: vscode.ExtensionContext) {
     try {
       const participant = chat.createChatParticipant(PARTICIPANT_ID, (request, chatContext, stream, token) =>
         handleChatRequest(
-          { getApi: () => api, getProject: loadAskProject, toUri: (value) => vscode.Uri.parse(value) },
+          { getApi: () => api, getProject: loadAskProject, apiKeysUrl: () => apiKeysUrl(apiBaseUrl()), toUri: (value) => vscode.Uri.parse(value) },
           request,
           chatContext,
           stream,
@@ -1715,7 +1744,7 @@ export function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(
     vscode.commands.registerCommand('flowrelay.listDigests', async () => {
       if (!(await ensureApi())) return;
-      await ensureWorkspace();
+      if (!(await ensureWorkspace())) return;
 
       if (!snapshot.activeProjectId) {
         vscode.window.showErrorMessage('Choose a project first to list digests.');
@@ -1745,7 +1774,7 @@ export function activate(context: vscode.ExtensionContext) {
         if (!pick) return;
         await openMarkdown(pick.digest.markdown, false);
       } catch (err) {
-        vscode.window.showErrorMessage(`Failed to list digests: ${(err as Error).message}`);
+        showApiError(err, 'Failed to list digests');
       }
     }),
   );
@@ -1825,7 +1854,7 @@ export function activate(context: vscode.ExtensionContext) {
         if (action?.id === 'status') await changeWorkItemStatus(item);
         if (action?.id === 'open') await vscode.env.openExternal(vscode.Uri.parse(item.url));
       } catch (err) {
-        vscode.window.showErrorMessage(`Failed to load your work: ${(err as Error).message}`);
+        showApiError(err, 'Failed to load your work');
       }
     }),
     vscode.commands.registerCommand('flowrelay.updateWorkItemStatus', async (arg?: unknown) => {
@@ -1834,7 +1863,7 @@ export function activate(context: vscode.ExtensionContext) {
         const item = workItemFrom(arg) ?? (await pickMyWorkItem('Select the item to update'));
         if (item) await changeWorkItemStatus(item);
       } catch (err) {
-        vscode.window.showErrorMessage(`Could not update the item: ${(err as Error).message}`);
+        showApiError(err, 'Could not update the item');
       }
     }),
     vscode.commands.registerCommand('flowrelay.startWorkItem', async (arg?: unknown) => {
@@ -1843,7 +1872,7 @@ export function activate(context: vscode.ExtensionContext) {
         const item = workItemFrom(arg) ?? (await pickMyWorkItem('Select the item to start'));
         if (item) await startWorkItem(item);
       } catch (err) {
-        vscode.window.showErrorMessage(`Could not start the item: ${(err as Error).message}`);
+        showApiError(err, 'Could not start the item');
       }
     }),
     vscode.commands.registerCommand('flowrelay.openWorkItem', (item: MyWorkItem) => {
@@ -1868,7 +1897,7 @@ export function activate(context: vscode.ExtensionContext) {
         if (action?.id === 'status') await changeWorkItemStatus({ ...item, project });
         if (action?.id === 'open') await vscode.env.openExternal(vscode.Uri.parse(item.url));
       } catch (err) {
-        vscode.window.showErrorMessage(`Could not load the work item: ${(err as Error).message}`);
+        showApiError(err, 'Could not load the work item');
       }
     }),
   );

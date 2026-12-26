@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createServer, type ServerResponse } from 'node:http';
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
-import { FlowRelayAPI, jobFailureText, type AiJob } from '../src/api';
+import { FlowRelayAPI, apiKeysUrl, isKeyError, jobFailureText, needsNewKey, type AiJob } from '../src/api';
 
 async function withApi(answer: (res: ServerResponse, call: number) => void, run: (api: FlowRelayAPI) => Promise<void>) {
   let calls = 0;
@@ -80,4 +80,41 @@ test('a connection dropped halfway is an error, not an endless wait', async () =
     },
     async (api) => assert.rejects(api.listHandoffs(), /Could not reach Flow Relay/),
   );
+});
+
+test('key and scope errors keep the server sentence and expose the code', async () => {
+  const error = 'This API key is no longer supported. Create a new key in Settings > API keys: https://www.flowrelay.it/settings#api-keys';
+  for (const [status, code, replace] of [
+    [401, 'api_key_unsupported', true],
+    [401, 'api_key_expired', true],
+    [403, 'project_scope_mismatch', false],
+    [403, 'project_scope_unsupported', false],
+    [403, 'insufficient_scope', false],
+  ] as const) {
+    const check = (err: Error & { code?: string }) => {
+      assert.equal(err.message, error);
+      assert.equal(err.code, code);
+      assert.equal(isKeyError(err), true);
+      assert.equal(needsNewKey(err), replace);
+      return true;
+    };
+    await withApi(
+      (res) => json(res, status, { error, code }),
+      async (api) => {
+        await assert.rejects(api.listProjects(), check);
+        await assert.rejects(api.askStream('p', 'q', {}, () => undefined), check);
+      },
+    );
+  }
+});
+
+test('an unknown key keeps the status and the hint', async () => {
+  await withApi(
+    (res) => json(res, 401, { error: 'Invalid API key', code: 'invalid_api_key' }),
+    async (api) => assert.rejects(api.listProjects(), /answered 401: Invalid API key\. Run "Flow Relay: Set API Key"/),
+  );
+});
+
+test('the keys page follows the configured base URL', () => {
+  assert.equal(apiKeysUrl('http://localhost:3000/'), 'http://localhost:3000/settings#api-keys');
 });

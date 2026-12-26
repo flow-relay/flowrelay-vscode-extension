@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PARTICIPANT_ID, findThreadId, handleChatRequest, provideFollowups, type ChatDeps } from '../src/chat-handler';
+import { FlowRelayApiError } from '../src/api';
 import type { AskEvent } from '../src/ask-stream';
 import type { AskStreamApi } from '../src/ask-turn';
 import type { CancellationTokenLike, ChatResponseStreamLike, CommandLike } from '../src/vscode-compat';
@@ -35,7 +36,7 @@ function token() {
 const project = { id: 'p1', name: 'Checkout v2', webUrl: 'https://flowrelay.test/projects/p1' };
 
 function deps(api: AskStreamApi | null, proj: typeof project | null = project): ChatDeps {
-  return { getApi: () => api, getProject: async () => proj, toUri: (v) => ({ uri: v }) };
+  return { getApi: () => api, getProject: async () => proj, apiKeysUrl: () => 'https://flowrelay.test/settings#api-keys', toUri: (v) => ({ uri: v }) };
 }
 
 function scripted(events: AskEvent[], seen?: { threadId?: string | null; tier?: string; question?: string }): AskStreamApi {
@@ -148,4 +149,27 @@ test('follow-ups appear after a completed turn', async () => {
   const followups = provideFollowups({ metadata: { threadId: 't', projectId: 'p' } });
   assert.equal(followups[0].command, 'deep');
   assert.ok(followups.length >= 2);
+});
+
+test('a refused key offers the keys page and a new key, before and during a turn', async () => {
+  const refused = new FlowRelayApiError('This API key is no longer supported.', 401, 'api_key_unsupported');
+  const api: AskStreamApi = { askStream: () => Promise.reject(refused) };
+  const failing: ChatDeps = { ...deps(api), getProject: () => Promise.reject(refused) };
+  for (const d of [deps(api), failing]) {
+    const { out, stream } = fakeStream();
+    const result = await handleChatRequest(d, { prompt: 'Why Stripe?' }, { history: [] }, stream, token());
+    assert.equal(result.errorDetails?.message, 'This API key is no longer supported.');
+    assert.deepEqual(out.buttons, [
+      { command: 'vscode.open', title: 'Open API keys', arguments: [{ uri: 'https://flowrelay.test/settings#api-keys' }] },
+      { command: 'flowrelay.setApiKey', title: 'Set API key' },
+    ]);
+  }
+});
+
+test('a read-only key shows the server sentence without key buttons', async () => {
+  const { out, stream } = fakeStream();
+  const api: AskStreamApi = { askStream: () => Promise.reject(new FlowRelayApiError('This key is read only.', 403, 'insufficient_scope')) };
+  const result = await handleChatRequest(deps(api), { prompt: 'Why Stripe?' }, { history: [] }, stream, token());
+  assert.equal(result.errorDetails?.message, 'This key is read only.');
+  assert.deepEqual(out.buttons, []);
 });

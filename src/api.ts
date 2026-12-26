@@ -347,14 +347,16 @@ export interface WorkItemRef {
   url: string;
 }
 
+const KEY_HINT = 'Run "Flow Relay: Set API Key" with an active key for your project from Settings > API keys on flowrelay.it.';
+
 // Tool results and editor notifications are read by people and by agents: say who answered,
 // with which status, what it said and what to check next.
 const BARE_STATUS = /^(unauthorized|forbidden|not found|bad request|internal server error|server error|error)\.?$/i;
 
-function apiErrorMessage(status: number, said: string | undefined, keyHint: string): string {
+function apiErrorMessage(status: number, said: string | undefined): string {
   const detail = said?.trim() && !BARE_STATUS.test(said.trim()) ? said.trim().replace(/\.$/, '') : undefined;
   const base = detail ? `Flow Relay answered ${status}: ${detail}.` : `Flow Relay answered ${status}.`;
-  if (status === 401) return `${base} ${keyHint}`;
+  if (status === 401) return `${base} ${KEY_HINT}`;
   if (status === 402) return detail ? base : `${base} Your plan or credits do not cover this request.`;
   if (status === 403) return detail ? base : `${base} The key belongs to a user without access to this project or action.`;
   if (status === 404) return detail ? base : `${base} The requested project or item was not found or is not accessible.`;
@@ -369,9 +371,41 @@ export class FlowRelayApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    readonly code?: string,
   ) {
     super(message);
   }
+}
+
+const NEW_KEY_CODES = ['api_key_unsupported', 'api_key_expired'];
+const KEY_CODES = [...NEW_KEY_CODES, 'project_scope_mismatch', 'project_scope_unsupported', 'insufficient_scope'];
+
+function errorCode(err: unknown): string {
+  return (err as { code?: string } | null)?.code ?? '';
+}
+
+export function isKeyError(err: unknown): boolean {
+  return KEY_CODES.includes(errorCode(err));
+}
+
+export function needsNewKey(err: unknown): boolean {
+  return NEW_KEY_CODES.includes(errorCode(err));
+}
+
+export function apiKeysUrl(baseUrl: string): string {
+  return `${baseUrl.replace(/\/+$/, '')}/settings#api-keys`;
+}
+
+function responseError(status: number, data: string): FlowRelayApiError {
+  let body: { error?: unknown; code?: unknown } | null = null;
+  try {
+    body = JSON.parse(data);
+  } catch {
+    body = null;
+  }
+  const said = typeof body?.error === 'string' ? body.error : undefined;
+  const code = typeof body?.code === 'string' ? body.code : undefined;
+  return new FlowRelayApiError(said && isKeyError({ code }) ? said : apiErrorMessage(status, said), status, code);
 }
 
 const MAX_POLL_INTERVAL_MS = 10_000;
@@ -384,8 +418,6 @@ export function jobFailureText(job: AiJob, what: 'handoff' | 'insight'): string 
   if (job.status === 'cancelled') return 'The generation was cancelled. Nothing was saved or charged.';
   return job.error?.trim() || `The ${what} generation did not produce a result. Check the project setup on flowrelay.it and try again.`;
 }
-
-const KEY_HINT = 'Run "Flow Relay: Set API Key" with an active key from Settings > API keys on flowrelay.it.';
 
 export class FlowRelayAPI {
   constructor(
@@ -428,24 +460,19 @@ export class FlowRelayAPI {
           res.on('error', fail);
           res.on('end', () => {
             const status = res.statusCode ?? 0;
+            if (status >= 400) {
+              reject(responseError(status, data));
+              return;
+            }
             if (!data.trim()) {
-              if (status >= 400) {
-                reject(new FlowRelayApiError(apiErrorMessage(status, undefined, KEY_HINT), status));
-              } else {
-                resolve({ status, data: {} as T });
-              }
+              resolve({ status, data: {} as T });
               return;
             }
 
             try {
-              const json = JSON.parse(data);
-              if (status >= 400) {
-                reject(new FlowRelayApiError(apiErrorMessage(status, typeof json.error === 'string' ? json.error : undefined, KEY_HINT), status));
-              } else {
-                resolve({ status, data: json as T });
-              }
+              resolve({ status, data: JSON.parse(data) as T });
             } catch {
-              reject(new FlowRelayApiError(status >= 400 ? apiErrorMessage(status, undefined, KEY_HINT) : `Flow Relay sent back an answer the extension could not read (status ${status}). Check the "flowrelay.apiBaseUrl" setting.`, status));
+              reject(new FlowRelayApiError(`Flow Relay sent back an answer the extension could not read (status ${status}). Check the "flowrelay.apiBaseUrl" setting.`, status));
             }
           });
         },
@@ -626,19 +653,10 @@ export class FlowRelayAPI {
             let data = '';
             res.on('data', (chunk) => (data += chunk));
             res.on('end', () => {
-              let said: string | undefined;
-              try {
-                const json = JSON.parse(data) as { error?: unknown };
-                said = typeof json.error === 'string' ? json.error : undefined;
-              } catch {
-                said = undefined;
-              }
               finish(
-                new Error(
-                  status >= 400
-                    ? apiErrorMessage(status, said, KEY_HINT)
-                    : `Flow Relay sent back an answer the extension could not read (status ${status}). Check the "flowrelay.apiBaseUrl" setting.`,
-                ),
+                status >= 400
+                  ? responseError(status, data)
+                  : new Error(`Flow Relay sent back an answer the extension could not read (status ${status}). Check the "flowrelay.apiBaseUrl" setting.`),
               );
             });
             return;

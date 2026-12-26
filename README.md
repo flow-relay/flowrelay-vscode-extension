@@ -3,16 +3,16 @@
 Flow Relay for VS Code brings async handoff generation, project context and multi-tenant AI insights directly into your editor (VS Code, Cursor and the Antigravity IDE). The Antigravity App and CLI connect through the Flow Relay MCP server instead.
 
 - Extension id: flowrelay.flowrelay
-- Current version: 1.11.5
+- Current version: 1.12.0
 
 ## Key Features
 
-- **Getting started walkthrough (`Flow Relay: Get Started`)**: a guided walkthrough in the editor's Welcome page, led by Pip, the Flow Relay drone. Six steps – connect your account, choose a project, write the first handoff, ask the project, pick up your work and connect your AI assistant – each with its own button, ticked off as you complete it. The sidebar views show a connect button with the same guide while no API key is set.
-- **My Work sidebar panel**: the work items assigned to you across every project, with status, finish date and project. Start an item from the inline play button (creates a branch named after the item, such as `fr-12-refund-flow`, and moves the item to In progress) or change its status from the context menu. Commits and pull requests on that branch link to the item automatically.
+- **Getting started walkthrough (`Flow Relay: Get Started`)**: a guided walkthrough in the editor's Welcome page, led by Pip, the Flow Relay drone. Six steps – connect your account with the API key of a project, check the project, write the first handoff, ask the project, pick up your work and connect your AI assistant – each with its own button, ticked off as you complete it. The sidebar views show a connect button with the same guide while no API key is set.
+- **My Work sidebar panel**: the work items assigned to you in the project of your API key, with status, finish date and project. Start an item from the inline play button (creates a branch named after the item, such as `fr-12-refund-flow`, and moves the item to In progress) or change its status from the context menu. Commits and pull requests on that branch link to the item automatically.
 - **Current branch in the status bar**: when the checked-out branch names an item key (`fr-12-refund-flow`, `feature/FR-12`), the status bar shows that item and its status; click it to change the status or open the item in Flow Relay. The extension starts with the editor so the status bar entry is there without opening the sidebar first.
-- **Workspace sidebar panel**: the workspaces your key reaches (your personal projects and each organization), the selected project and your role in it.
+- **Workspace sidebar panel**: the project your API key is connected to, its workspace (personal or organization) and your role in it.
 - **Project-scoped workflows**: handoffs, insights and questions run on the selected project (personal or organization) and the extension polls the job until it is done.
-- **Project picker**: `Flow Relay: Choose Project` lists your projects grouped by workspace – your personal projects, then each organization.
+- **Project picker**: an API key belongs to one project and the extension selects that project on its own. `Flow Relay: Choose Project` shows it. To work on another project, set the key of that project.
 - **Visual filter panel**: generate handoffs and insights from all connected sources or via a branded filter panel mirroring the web UI. Select real resources (repos, spaces, boards, channels, sites), branches, event types and priorities without manual typing.
 - **52 Supported Integrations**:
   - *Code & VCS*: GitHub, GitLab, Bitbucket, Azure DevOps (with branch filtering)
@@ -49,6 +49,8 @@ Flow Relay for VS Code brings async handoff generation, project context and mult
 
 The extension operates within the context of a project:
 
+- An API key is created for one project in Settings > API keys and the extension works on that project.
+- The portfolio and the untracked resources cover a whole account or organization, so Flow Relay refuses them with the key of one project and the extension shows its reason.
 - Project scope (personal project or organization project) is required for handoff, insight and Q&A operations.
 - In organization projects, the UI adapts by role and context (owner, admin, member states).
 
@@ -64,10 +66,10 @@ Install from one of these channels:
 
 The quickest path is the walkthrough: run `Flow Relay: Get Started`, or click **Set API key** in any Flow Relay sidebar view. By hand:
 
-1. Open Command Palette (`Ctrl+Shift+P` / `Cmd+Shift+P`).
-2. Run: `Flow Relay: Set API Key`
-3. Enter your API key (format: `fr_...`). It is stored securely in VS Code SecretStorage.
-4. Run `Flow Relay: Choose Project` and pick the project to work on.
+1. Create an API key in [Settings > API keys](https://www.flowrelay.it/settings#api-keys) on flowrelay.it: pick the workspace, then the project. A key can expire and carries an access level (Full access, Read and write without AI or Read only).
+2. Open Command Palette (`Ctrl+Shift+P` / `Cmd+Shift+P`).
+3. Run: `Flow Relay: Set API Key`
+4. Enter the key (format: `fr_...`). It is stored securely in VS Code SecretStorage and its project is selected automatically.
 
 Default API base URL:
 
@@ -78,7 +80,7 @@ You can override it in settings with `flowrelay.apiBaseUrl`.
 ## Commands
 
 - `Flow Relay: Get Started`
-- `Flow Relay: Set API Key`
+- `Flow Relay: Set API Key` (a key works on one project)
 - `Flow Relay: Choose Project`
 - `Flow Relay: Generate Handoff`
 - `Flow Relay: Generate Handoff with Filters...`
@@ -130,10 +132,11 @@ npm run package
 
 ## Troubleshooting
 
-- If prompts show missing API key, run `Flow Relay: Set API Key` again.
-- If no project data appears, run `Flow Relay: Choose Project` and pick one.
-- If an organization shows no projects, ask an organization admin to add you to a team of that project.
-- Every error names Flow Relay's status and what to check: on `Flow Relay answered 401` set a new key, on `429` wait a minute, on `Could not reach Flow Relay` check the network and the `flowrelay.apiBaseUrl` setting.
+- If prompts show missing API key, run `Flow Relay: Set API Key` with a key created for your project in Settings > API keys.
+- If Flow Relay says that a key is no longer supported or has expired, choose **Open API keys** in the message, create a key for your project and set it with **Set API key**.
+- If the extension works on the wrong project, set the key of the project you want.
+- If an organization project is missing when you create a key, ask an organization admin to add you to a team of that project.
+- Every error says what to check: when a key does not allow an action the message is the reason given by Flow Relay, on `Flow Relay answered 401` set a new key, on `429` wait a minute, on `Could not reach Flow Relay` check the network and the `flowrelay.apiBaseUrl` setting.
 
 ## Related Docs
 

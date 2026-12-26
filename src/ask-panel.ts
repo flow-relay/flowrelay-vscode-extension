@@ -7,6 +7,8 @@
 
 import * as vscode from 'vscode';
 import * as crypto from 'crypto';
+import { needsNewKey } from './api';
+import { apiKeysUri, showApiError } from './api-errors';
 import { RefIndex, collectSources, escapeHtml, renderMarkdown, safeHttpUrl, type SourceView } from './ask-markdown';
 import { TurnPresenter } from './ask-presenter';
 import type { AskStore, StoredThread } from './ask-store';
@@ -43,6 +45,7 @@ type Incoming =
   | { type: 'open'; url: string }
   | { type: 'openProject' }
   | { type: 'chooseProject' }
+  | { type: 'openApiKeys' }
   | { type: 'setApiKey' };
 
 const TIERS: AskTierChoice[] = ['auto', 'quick', 'standard', 'deep'];
@@ -131,7 +134,13 @@ export class AskPanel {
   }
 
   private async sendState(): Promise<void> {
-    this.project = await this.deps.getProject();
+    let loadError: { message: string; needsKey: boolean } | null = null;
+    try {
+      this.project = await this.deps.getProject();
+    } catch (err) {
+      this.project = null;
+      loadError = { message: (err as Error).message, needsKey: needsNewKey(err) };
+    }
     const threads = this.project ? this.deps.store.list(this.project.id) : [];
     if (this.project?.id !== this.activeProjectId) {
       this.activeThreadId = null;
@@ -143,6 +152,7 @@ export class AskPanel {
       type: 'state',
       hasKey: this.deps.getApi() !== null,
       project: this.project ? { name: this.project.name } : null,
+      loadError,
       busy: this.controller !== null,
       activeThreadId: this.activeThreadId,
       threads: threads.map((t) => ({ id: t.id, title: t.title, updatedAt: t.updatedAt })),
@@ -195,6 +205,9 @@ export class AskPanel {
         await vscode.commands.executeCommand('flowrelay.selectProject');
         await this.sendState();
         break;
+      case 'openApiKeys':
+        void vscode.env.openExternal(apiKeysUri());
+        break;
       case 'setApiKey':
         await vscode.commands.executeCommand('flowrelay.setApiKey');
         await this.sendState();
@@ -225,6 +238,7 @@ export class AskPanel {
     );
     this.controller = null;
     const done = presenter.finish(result);
+    if (needsNewKey(result.error)) showApiError(result.error);
     if (result.threadId) this.activeThreadId = result.threadId;
     if (result.status !== 'completed' && (done.text || result.error)) {
       this.lastTurn = {
