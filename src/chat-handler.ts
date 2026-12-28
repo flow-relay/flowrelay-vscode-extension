@@ -5,7 +5,7 @@
  * Licensed under GNU Affero General Public License v3.0 or later (AGPL-3.0-or-later)
  */
 
-import { needsNewKey } from './api';
+import { needsNewKey, needsSignIn } from './api';
 import { ChatTextFormatter, RefIndex, collectSources } from './ask-markdown';
 import type { AskTierChoice } from './ask-stream';
 import { runAskTurn, type AskStreamApi } from './ask-turn';
@@ -16,6 +16,7 @@ import type {
   ChatRequestLike,
   ChatResponseStreamLike,
   ChatResultLike,
+  CommandLike,
 } from './vscode-compat';
 
 export const PARTICIPANT_ID = 'flowrelay.ask';
@@ -29,6 +30,8 @@ export interface ChatProject {
 export interface ChatDeps {
   getApi(): AskStreamApi | null;
   getProject(): Promise<ChatProject | null>;
+  canSignIn: boolean;
+  askRefusal(): { text: string; command: CommandLike } | null;
   apiKeysUrl(): string;
   toUri(value: string): unknown;
 }
@@ -73,6 +76,12 @@ export async function handleChatRequest(
 ): Promise<ChatResultLike> {
   const question = request.prompt.trim();
   const api = deps.getApi();
+  if (!api && deps.canSignIn) {
+    stream.markdown('Sign in to Flow Relay to ask questions about your projects.');
+    stream.button({ command: 'flowrelay.signIn', title: 'Sign in' });
+    stream.button({ command: 'flowrelay.setApiKey', title: 'Use an API key' });
+    return {};
+  }
   if (!api) {
     stream.markdown('Set the Flow Relay API key of your project to ask questions. Create it in Settings > API keys on flowrelay.it.');
     stream.button({ command: 'flowrelay.setApiKey', title: 'Set API key' });
@@ -83,6 +92,7 @@ export async function handleChatRequest(
       stream.button({ command: 'vscode.open', title: 'Open API keys', arguments: [deps.toUri(deps.apiKeysUrl())] });
       stream.button({ command: 'flowrelay.setApiKey', title: 'Set API key' });
     }
+    if (needsSignIn(error)) stream.button({ command: 'flowrelay.signIn', title: 'Sign in' });
     return { message: error.message };
   };
   let project: ChatProject | null;
@@ -90,6 +100,12 @@ export async function handleChatRequest(
     project = await deps.getProject();
   } catch (err) {
     return { errorDetails: failure(err as Error) };
+  }
+  const refused = deps.askRefusal();
+  if (refused) {
+    stream.markdown(refused.text);
+    stream.button(refused.command);
+    return {};
   }
   if (!project) {
     stream.markdown('Choose a project first. Flow Relay answers from the project you pick.');

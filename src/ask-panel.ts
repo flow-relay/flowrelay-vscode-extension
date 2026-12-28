@@ -7,13 +7,14 @@
 
 import * as vscode from 'vscode';
 import * as crypto from 'crypto';
-import { needsNewKey } from './api';
+import { needsNewKey, needsSignIn } from './api';
 import { apiKeysUri, showApiError } from './api-errors';
 import { RefIndex, collectSources, escapeHtml, renderMarkdown, safeHttpUrl, type SourceView } from './ask-markdown';
 import { TurnPresenter } from './ask-presenter';
 import type { AskStore, StoredThread } from './ask-store';
 import type { AskTierChoice } from './ask-stream';
 import { runAskTurn, type AskStreamApi } from './ask-turn';
+import type { CommandLike } from './vscode-compat';
 
 export interface PanelProject {
   id: string;
@@ -26,6 +27,8 @@ export interface AskPanelDeps {
   store: AskStore;
   getApi(): AskStreamApi | null;
   getProject(): Promise<PanelProject | null>;
+  canSignIn: boolean;
+  askRefusal(): { text: string; command: CommandLike } | null;
 }
 
 interface RenderedTurn {
@@ -46,7 +49,8 @@ type Incoming =
   | { type: 'openProject' }
   | { type: 'chooseProject' }
   | { type: 'openApiKeys' }
-  | { type: 'setApiKey' };
+  | { type: 'setApiKey' }
+  | { type: 'signIn' };
 
 const TIERS: AskTierChoice[] = ['auto', 'quick', 'standard', 'deep'];
 
@@ -134,12 +138,12 @@ export class AskPanel {
   }
 
   private async sendState(): Promise<void> {
-    let loadError: { message: string; needsKey: boolean } | null = null;
+    let loadError: { message: string; needsKey: boolean; needsSignIn: boolean } | null = null;
     try {
       this.project = await this.deps.getProject();
     } catch (err) {
       this.project = null;
-      loadError = { message: (err as Error).message, needsKey: needsNewKey(err) };
+      loadError = { message: (err as Error).message, needsKey: needsNewKey(err), needsSignIn: needsSignIn(err) };
     }
     const threads = this.project ? this.deps.store.list(this.project.id) : [];
     if (this.project?.id !== this.activeProjectId) {
@@ -147,10 +151,13 @@ export class AskPanel {
       this.lastTurn = null;
       this.activeProjectId = this.project?.id ?? null;
     }
+    const refusal = this.deps.askRefusal();
     const active = this.activeThreadId ? threads.find((t) => t.id === this.activeThreadId) : undefined;
     this.post({
       type: 'state',
-      hasKey: this.deps.getApi() !== null,
+      connected: this.deps.getApi() !== null,
+      canSignIn: this.deps.canSignIn,
+      refusal: refusal && { text: refusal.text, title: refusal.command.title, type: refusal.command.command === 'flowrelay.signIn' ? 'signIn' : 'setApiKey' },
       project: this.project ? { name: this.project.name } : null,
       loadError,
       busy: this.controller !== null,
@@ -212,6 +219,10 @@ export class AskPanel {
         await vscode.commands.executeCommand('flowrelay.setApiKey');
         await this.sendState();
         break;
+      case 'signIn':
+        await vscode.commands.executeCommand('flowrelay.signIn');
+        await this.sendState();
+        break;
       default:
         break;
     }
@@ -220,7 +231,7 @@ export class AskPanel {
   private async send(rawQuestion: string, tier: AskTierChoice): Promise<void> {
     const question = typeof rawQuestion === 'string' ? rawQuestion.trim() : '';
     const api = this.deps.getApi();
-    if (this.controller || !api || !this.project || question.length === 0) return;
+    if (this.controller || !api || !this.project || this.deps.askRefusal() || question.length === 0) return;
     if (question.length > 4000) {
       this.post({ type: 'turnEnd', html: '', sources: [], status: 'failed', error: 'Questions are capped at 4000 characters.' });
       return;
@@ -238,7 +249,7 @@ export class AskPanel {
     );
     this.controller = null;
     const done = presenter.finish(result);
-    if (needsNewKey(result.error)) showApiError(result.error);
+    if (needsNewKey(result.error) || needsSignIn(result.error)) showApiError(result.error);
     if (result.threadId) this.activeThreadId = result.threadId;
     if (result.status !== 'completed' && (done.text || result.error)) {
       this.lastTurn = {

@@ -2,6 +2,24 @@
 
 All notable changes to the Flow Relay VS Code extension.
 
+## 1.13.0 – 2026-12-28
+
+### Added
+- `Flow Relay: Sign In`: connect with your Flow Relay account from the browser instead of an API key. You choose what the extension may do (Read, Generate, Change) and it reaches every project you can open. It works in VS Code, VS Code Insiders, VSCodium, Cursor, Windsurf and the Antigravity IDE on the desktop. Elsewhere the API key stays the way in and the extension says why.
+- `Flow Relay: Sign Out` ends the session on Flow Relay and removes it from the editor.
+- Signed in, `Flow Relay: Choose Project` lists all your projects by workspace, My Work covers every project, and `Flow Relay: Show Portfolio` and `Flow Relay: Show Untracked Resources` work again.
+- The Workspace view and the status bar tooltip say how you are connected: with your account or with the API key of a project.
+
+### Changed
+- The Command Palette, the menus and the views show only the commands your connection allows. With an API key the portfolio and the untracked resources are hidden, and a read-only connection hides the commands that generate or change something.
+- One credential is active at a time: signing in replaces a stored API key and setting an API key signs you out, each after a confirmation.
+- The walkthrough, the sidebar and the Ask panel lead with **Sign in** and keep the API key as the second way.
+- When you are signed in, the MCP server offered to the editor uses the editor's own sign-in instead of a stored key.
+
+### Security
+- Tokens are kept in the editor's secret storage, renewed on their own and sent only to the Flow Relay server that issued them.
+- `flowrelay.apiBaseUrl` is now read only from your own user settings and must use https (except for `localhost` and `127.0.0.1`), so a repository you open can no longer send your API key to another server.
+
 ## 1.12.0 – 2026-12-26
 
 ### Added

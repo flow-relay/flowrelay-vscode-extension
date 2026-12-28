@@ -27,25 +27,30 @@ export function hasMcpDefinitions(host: McpHostLike): boolean {
   return typeof host.McpHttpServerDefinition === 'function';
 }
 
+export type McpCredential = { mode: 'none' } | { mode: 'oauth' } | { mode: 'key'; key: string };
+
 export function createMcpProvider(
   host: McpHostLike,
   deps: {
     baseUrl(): string;
     version: string;
-    getKey(): Promise<string | undefined>;
-    askForKey(): Promise<string | undefined>;
+    getCredential(): McpCredential;
+    connect(): Promise<McpCredential>;
+    onDidChange?: unknown;
   },
 ): McpProviderLike {
   const Definition = host.McpHttpServerDefinition;
   return {
+    onDidChangeMcpServerDefinitions: deps.onDidChange,
     provideMcpServerDefinitions() {
       if (!Definition) return [];
       return [new Definition(MCP_LABEL, host.Uri.parse(mcpUrl(deps.baseUrl())), {}, deps.version)];
     },
     async resolveMcpServerDefinition(server) {
-      const key = (await deps.getKey()) ?? (await deps.askForKey());
-      if (!key) return undefined;
-      (server as HttpDefinitionLike).headers = { Authorization: `Bearer ${key}` };
+      const stored = deps.getCredential();
+      const credential = stored.mode === 'none' ? await deps.connect() : stored;
+      if (credential.mode === 'none') return undefined;
+      (server as HttpDefinitionLike).headers = credential.mode === 'key' ? { Authorization: `Bearer ${credential.key}` } : {};
       return server;
     },
   };

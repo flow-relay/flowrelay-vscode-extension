@@ -6,13 +6,15 @@
  */
 
 import * as vscode from 'vscode';
-import { FlowRelayAPI, MyWorkItem, TenantContext, TenantProject, WorkStatus, needsNewKey } from './api';
+import { FlowRelayAPI, MyWorkItem, TenantContext, TenantProject, WorkStatus, needsNewKey, needsSignIn } from './api';
+import { type Access } from './access';
 import { apiKeysUri } from './api-errors';
 import { SOURCES, SOURCE_NAMES, sourceSlug } from './filter-data';
 
 export interface WorkspaceSnapshot {
   tenant: TenantContext | null;
   error: Error | null;
+  access: Access;
   activeProjectId: string | null;
 }
 
@@ -41,6 +43,9 @@ function makeInfoItem(
 
 function errorItems(err: Error): vscode.TreeItem[] {
   const items = [makeInfoItem(`Error: ${err.message}`, 'error', err.message)];
+  if (needsSignIn(err)) {
+    items.push(makeInfoItem('Sign in', 'account', undefined, { command: 'flowrelay.signIn', title: 'Sign in' }));
+  }
   if (needsNewKey(err)) {
     items.push(
       makeInfoItem('Open API keys', 'link-external', undefined, { command: 'vscode.open', title: 'Open API keys', arguments: [apiKeysUri()] }),
@@ -68,11 +73,25 @@ export class WorkspaceProvider implements vscode.TreeDataProvider<vscode.TreeIte
     private getApi: () => FlowRelayAPI | null,
     private extensionUri: vscode.Uri,
     private getWorkspaceSnapshot: () => WorkspaceSnapshot,
+    private canSignIn: boolean,
   ) {}
 
   refresh() { this._onDidChange.fire(); }
 
   getTreeItem(element: vscode.TreeItem) { return element; }
+
+  private connectionItems(access: Access, keyProject: string | null): vscode.TreeItem[] {
+    const limits = [access.canGenerate ? null : 'generate', access.canWrite ? null : 'change'].filter((limit) => limit !== null);
+    const limited = limits.length > 0 ? `It cannot ${limits.join(' or ')}.` : undefined;
+    if (access.mode === 'key') {
+      return [makeInfoItem(keyProject ? `API key of ${keyProject}` : 'Connected with an API key', 'key', limited)];
+    }
+    const items = [makeInfoItem('Signed in to your account', 'account', limited ?? 'Flow Relay works on every project you can open.')];
+    if (limited) {
+      items.push(makeInfoItem('Allow more...', 'unlock', `${limited} Sign in again to allow it.`, { command: 'flowrelay.signIn', title: 'Sign in' }));
+    }
+    return items;
+  }
 
   private markIcon() {
     return {
@@ -104,10 +123,10 @@ export class WorkspaceProvider implements vscode.TreeDataProvider<vscode.TreeIte
     const singleProject = tenant.projects.length === 1 ? tenant.projects[0] : null;
     if (singleProject) header.description = 'One project';
     header.tooltip = singleProject
-      ? `Your API key is connected to ${singleProject.name}.`
-      : `Projects this API key reaches: ${tenant.projects.length}.`;
+      ? `Flow Relay works on ${singleProject.name}.`
+      : `Projects you can open: ${tenant.projects.length}.`;
     header.iconPath = this.markIcon();
-    items.push(header);
+    items.push(header, ...this.connectionItems(snapshot.access, singleProject?.name ?? null));
 
     if (!singleProject) {
       items.push(makeInfoItem(
@@ -151,7 +170,14 @@ export class WorkspaceProvider implements vscode.TreeDataProvider<vscode.TreeIte
       ));
     }
 
-    if (singleProject && activeProject) {
+    if (snapshot.access.mode === 'key' && this.canSignIn) {
+      items.push(makeInfoItem('Sign in for every project...', 'account', 'Signing in replaces the API key and reaches every project you can open.', {
+        command: 'flowrelay.signIn',
+        title: 'Sign in',
+      }));
+    }
+
+    if (snapshot.access.mode === 'key' && singleProject && activeProject) {
       items.push(makeInfoItem(
         'Work on another project...',
         'key',

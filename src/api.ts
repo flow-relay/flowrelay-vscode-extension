@@ -35,7 +35,14 @@ export interface TenantProject {
   updated_at: string;
 }
 
+export interface TenantAccess {
+  kind: 'api_key' | 'oauth' | 'session';
+  project_id: string | null;
+  scopes: string[];
+}
+
 export interface TenantContext {
+  access?: TenantAccess;
   account_type: AccountType;
   organizations: TenantOrganization[];
   projects: TenantProject[];
@@ -358,7 +365,7 @@ function apiErrorMessage(status: number, said: string | undefined): string {
   const base = detail ? `Flow Relay answered ${status}: ${detail}.` : `Flow Relay answered ${status}.`;
   if (status === 401) return `${base} ${KEY_HINT}`;
   if (status === 402) return detail ? base : `${base} Your plan or credits do not cover this request.`;
-  if (status === 403) return detail ? base : `${base} The key belongs to a user without access to this project or action.`;
+  if (status === 403) return detail ? base : `${base} Your account or API key has no access to this project or action.`;
   if (status === 404) return detail ? base : `${base} The requested project or item was not found or is not accessible.`;
   if (status === 422) return detail ? base : `${base} Check the project setup on flowrelay.it and retry.`;
   if (status === 429) return `${base} Too many requests: wait a minute and retry.`;
@@ -377,8 +384,28 @@ export class FlowRelayApiError extends Error {
   }
 }
 
+export const SESSION_ENDED = 'Your Flow Relay session ended. Sign in again.';
+export const SESSION_ENDED_CODE = 'session_ended';
+
+export function sessionEnded(): FlowRelayApiError {
+  return new FlowRelayApiError(SESSION_ENDED, 401, SESSION_ENDED_CODE);
+}
+
+export function needsSignIn(err: unknown): boolean {
+  return errorCode(err) === SESSION_ENDED_CODE;
+}
+
+export interface CredentialSource {
+  readonly kind: 'key' | 'oauth';
+  token(origin: string, refused?: string): Promise<string>;
+}
+
+export function apiKeySource(key: string): CredentialSource {
+  return { kind: 'key', token: async () => key };
+}
+
 const NEW_KEY_CODES = ['api_key_unsupported', 'api_key_expired'];
-const KEY_CODES = [...NEW_KEY_CODES, 'project_scope_mismatch', 'project_scope_unsupported', 'insufficient_scope'];
+const KEY_CODES = [...NEW_KEY_CODES, SESSION_ENDED_CODE, 'project_scope_mismatch', 'project_scope_unsupported', 'insufficient_scope'];
 
 function errorCode(err: unknown): string {
   return (err as { code?: string } | null)?.code ?? '';
@@ -390,6 +417,25 @@ export function isKeyError(err: unknown): boolean {
 
 export function needsNewKey(err: unknown): boolean {
   return NEW_KEY_CODES.includes(errorCode(err));
+}
+
+const DEFAULT_API_BASE_URL = 'https://www.flowrelay.it';
+
+interface ApiBaseUrlConfig {
+  inspect<T>(section: string): { defaultValue?: T; globalValue?: T } | undefined;
+}
+
+export function readApiBaseUrl(config: ApiBaseUrlConfig): string {
+  const setting = config.inspect<string>('apiBaseUrl');
+  const value = setting?.globalValue ?? setting?.defaultValue;
+  if (typeof value !== 'string') return DEFAULT_API_BASE_URL;
+  try {
+    const { protocol, hostname } = new URL(value);
+    const local = protocol === 'http:' && (hostname === 'localhost' || hostname === '127.0.0.1');
+    return protocol === 'https:' || local ? value : DEFAULT_API_BASE_URL;
+  } catch {
+    return DEFAULT_API_BASE_URL;
+  }
 }
 
 export function apiKeysUrl(baseUrl: string): string {
@@ -419,72 +465,92 @@ export function jobFailureText(job: AiJob, what: 'handoff' | 'insight'): string 
   return job.error?.trim() || `The ${what} generation did not produce a result. Check the project setup on flowrelay.it and try again.`;
 }
 
+function isUnauthorized(err: unknown): boolean {
+  return err instanceof FlowRelayApiError && err.status === 401;
+}
+
+function unreachableMessage(baseUrl: string): string {
+  return `Could not reach Flow Relay at ${baseUrl}. Check the network connection and the "flowrelay.apiBaseUrl" setting.`;
+}
+
+export function unreadableMessage(status: number): string {
+  return `Flow Relay sent back an answer the extension could not read (status ${status}). Check the "flowrelay.apiBaseUrl" setting.`;
+}
+
+export function sendRequest(
+  url: URL,
+  options: { method: string; headers: Record<string, string>; payload?: string; timeoutMs: number },
+): Promise<{ status: number; data: string }> {
+  return new Promise((resolve, reject) => {
+    const { method, headers, payload, timeoutMs } = options;
+    const mod = url.protocol === 'https:' ? https : http;
+    const fail = (err: Error) =>
+      reject(
+        new FlowRelayApiError(
+          err.message === 'Request timeout'
+            ? `Flow Relay did not answer within ${Math.round(timeoutMs / 1000)} seconds (${url.origin}). Retry in a moment.`
+            : unreachableMessage(url.origin),
+          0,
+        ),
+      );
+    const req = mod.request(
+      url,
+      { method, headers: { ...headers, ...(payload ? { 'Content-Length': Buffer.byteLength(payload).toString() } : {}) } },
+      (res) => {
+        let data = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk: string) => (data += chunk));
+        res.on('error', fail);
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, data }));
+      },
+    );
+    req.on('error', fail);
+    req.setTimeout(timeoutMs, () => {
+      req.destroy(new Error('Request timeout'));
+    });
+    if (payload) req.write(payload);
+    req.end();
+  });
+}
+
 export class FlowRelayAPI {
   constructor(
-    private apiKey: string,
+    private credential: CredentialSource,
     private baseUrl: string,
   ) {}
 
-  private request<T>(method: string, path: string, body?: unknown, timeoutMs = 30_000): Promise<{ status: number; data: T }> {
-    return new Promise((resolve, reject) => {
-      const url = new URL(`/api/v1${path}`, this.baseUrl);
-      const isHttps = url.protocol === 'https:';
-      const mod = isHttps ? https : http;
-
-      const payload = body ? JSON.stringify(body) : undefined;
-
-      const fail = (err: Error) =>
-        reject(
-          new FlowRelayApiError(
-            err.message === 'Request timeout'
-              ? `Flow Relay did not answer within ${Math.round(timeoutMs / 1000)} seconds (${this.baseUrl}). Retry in a moment.`
-              : `Could not reach Flow Relay at ${this.baseUrl}. Check the network connection and the "flowrelay.apiBaseUrl" setting.`,
-            0,
-          ),
-        );
-
-      const req = mod.request(
-        url,
-        {
-          method,
-          headers: {
-            Authorization: `Bearer ${this.apiKey}`,
-            'Content-Type': 'application/json',
-            ...(payload ? { 'Content-Length': Buffer.byteLength(payload).toString() } : {}),
-          },
-        },
-        (res) => {
-          let data = '';
-          res.setEncoding('utf8');
-          res.on('data', (chunk: string) => (data += chunk));
-          res.on('error', fail);
-          res.on('end', () => {
-            const status = res.statusCode ?? 0;
-            if (status >= 400) {
-              reject(responseError(status, data));
-              return;
-            }
-            if (!data.trim()) {
-              resolve({ status, data: {} as T });
-              return;
-            }
-
-            try {
-              resolve({ status, data: JSON.parse(data) as T });
-            } catch {
-              reject(new FlowRelayApiError(`Flow Relay sent back an answer the extension could not read (status ${status}). Check the "flowrelay.apiBaseUrl" setting.`, status));
-            }
-          });
-        },
-      );
-
-      req.on('error', fail);
-      req.setTimeout(timeoutMs, () => {
-        req.destroy(new Error('Request timeout'));
-      });
-      if (payload) req.write(payload);
-      req.end();
+  private async authorized<T>(run: (token: string) => Promise<T>): Promise<T> {
+    const { origin } = new URL(this.baseUrl);
+    const token = await this.credential.token(origin);
+    try {
+      return await run(token);
+    } catch (err) {
+      if (this.credential.kind !== 'oauth' || !isUnauthorized(err)) throw err;
+    }
+    const renewed = await this.credential.token(origin, token);
+    return run(renewed).catch((err: unknown) => {
+      throw isUnauthorized(err) ? sessionEnded() : err;
     });
+  }
+
+  private async request<T>(method: string, path: string, body?: unknown, timeoutMs = 30_000): Promise<{ status: number; data: T }> {
+    const payload = body ? JSON.stringify(body) : undefined;
+    const { status, data } = await this.authorized(async (token) => {
+      const answer = await sendRequest(new URL(`/api/v1${path}`, this.baseUrl), {
+        method,
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        payload,
+        timeoutMs,
+      });
+      if (answer.status >= 400) throw responseError(answer.status, answer.data);
+      return answer;
+    });
+    if (!data.trim()) return { status, data: {} as T };
+    try {
+      return { status, data: JSON.parse(data) as T };
+    } catch {
+      throw new FlowRelayApiError(unreadableMessage(status), status);
+    }
   }
 
   async listProjects(): Promise<TenantContext> {
@@ -616,6 +682,16 @@ export class FlowRelayAPI {
     options: { tier?: AskTierChoice; threadId?: string | null; signal?: AbortSignal },
     onEvent: (event: AskEvent) => void,
   ): Promise<void> {
+    return this.authorized((token) => this.openAskStream(token, projectId, question, options, onEvent));
+  }
+
+  private openAskStream(
+    token: string,
+    projectId: string,
+    question: string,
+    options: { tier?: AskTierChoice; threadId?: string | null; signal?: AbortSignal },
+    onEvent: (event: AskEvent) => void,
+  ): Promise<void> {
     return new Promise((resolve, reject) => {
       const { signal } = options;
       if (signal?.aborted) {
@@ -639,7 +715,7 @@ export class FlowRelayAPI {
         {
           method: 'POST',
           headers: {
-            Authorization: `Bearer ${this.apiKey}`,
+            Authorization: `Bearer ${token}`,
             'Content-Type': 'application/json',
             Accept: 'text/event-stream',
             'Content-Length': Buffer.byteLength(payload).toString(),
@@ -656,7 +732,7 @@ export class FlowRelayAPI {
               finish(
                 status >= 400
                   ? responseError(status, data)
-                  : new Error(`Flow Relay sent back an answer the extension could not read (status ${status}). Check the "flowrelay.apiBaseUrl" setting.`),
+                  : new Error(unreadableMessage(status)),
               );
             });
             return;
@@ -688,7 +764,7 @@ export class FlowRelayAPI {
             : new Error(
                 idle
                   ? `Flow Relay stopped sending data for 90 seconds (${this.baseUrl}). Retry in a moment.`
-                  : `Could not reach Flow Relay at ${this.baseUrl}. Check the network connection and the "flowrelay.apiBaseUrl" setting.`,
+                  : unreachableMessage(this.baseUrl),
               ),
         ),
       );

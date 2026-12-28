@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { SseParser, parseAskEvent, type AskEvent } from '../src/ask-stream';
-import { FlowRelayAPI } from '../src/api';
+import { FlowRelayAPI, apiKeySource } from '../src/api';
 import { runAskTurn } from '../src/ask-turn';
 
 function frame(event: AskEvent, id: number): string {
@@ -84,7 +84,7 @@ test('askStream sends the SSE request and delivers events across chunk boundarie
     }, 1);
   });
   try {
-    const api = new FlowRelayAPI('fr_test', server.url);
+    const api = new FlowRelayAPI(apiKeySource('fr_test'), server.url);
     const result = await runAskTurn(
       api,
       { projectId: 'p1', question: 'What changed?', tier: 'deep', threadId: 't0', signal: new AbortController().signal },
@@ -110,7 +110,7 @@ test('askStream turns an HTTP error into a readable message', async () => {
     res.end(JSON.stringify({ error: 'Thread not found' }));
   });
   try {
-    const api = new FlowRelayAPI('fr_test', server.url);
+    const api = new FlowRelayAPI(apiKeySource('fr_test'), server.url);
     const result = await runAskTurn(
       api,
       { projectId: 'p1', question: 'q', tier: 'auto', threadId: null, signal: new AbortController().signal },
@@ -129,7 +129,7 @@ test('askStream reports a stream that closes before turn.end', async () => {
     res.end(frame({ type: 'text.delta', text: 'partial' }, 1));
   });
   try {
-    const api = new FlowRelayAPI('fr_test', server.url);
+    const api = new FlowRelayAPI(apiKeySource('fr_test'), server.url);
     const result = await runAskTurn(
       api,
       { projectId: 'p1', question: 'q', tier: 'auto', threadId: null, signal: new AbortController().signal },
@@ -151,7 +151,7 @@ test('abort stops the request and reports aborted', async () => {
     req.on('close', () => (closed = true));
   });
   try {
-    const api = new FlowRelayAPI('fr_test', server.url);
+    const api = new FlowRelayAPI(apiKeySource('fr_test'), server.url);
     const controller = new AbortController();
     const result = await runAskTurn(
       api,

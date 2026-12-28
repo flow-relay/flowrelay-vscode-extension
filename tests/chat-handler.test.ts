@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PARTICIPANT_ID, findThreadId, handleChatRequest, provideFollowups, type ChatDeps } from '../src/chat-handler';
-import { FlowRelayApiError } from '../src/api';
+import { FlowRelayApiError, sessionEnded } from '../src/api';
 import type { AskEvent } from '../src/ask-stream';
 import type { AskStreamApi } from '../src/ask-turn';
 import type { CancellationTokenLike, ChatResponseStreamLike, CommandLike } from '../src/vscode-compat';
@@ -36,7 +36,7 @@ function token() {
 const project = { id: 'p1', name: 'Checkout v2', webUrl: 'https://flowrelay.test/projects/p1' };
 
 function deps(api: AskStreamApi | null, proj: typeof project | null = project): ChatDeps {
-  return { getApi: () => api, getProject: async () => proj, apiKeysUrl: () => 'https://flowrelay.test/settings#api-keys', toUri: (v) => ({ uri: v }) };
+  return { getApi: () => api, getProject: async () => proj, canSignIn: false, askRefusal: () => null, apiKeysUrl: () => 'https://flowrelay.test/settings#api-keys', toUri: (v) => ({ uri: v }) };
 }
 
 function scripted(events: AskEvent[], seen?: { threadId?: string | null; tier?: string; question?: string }): AskStreamApi {
@@ -143,6 +143,29 @@ test('no key and no project give a button instead of a request', async () => {
   const b = fakeStream();
   await handleChatRequest(deps(scripted([]), null), { prompt: 'q' }, { history: [] }, b.stream, token());
   assert.equal(b.out.buttons[0].command, 'flowrelay.selectProject');
+});
+
+test('without a credential the chat leads with the sign-in where the editor supports it', async () => {
+  const { out, stream } = fakeStream();
+  await handleChatRequest({ ...deps(null), canSignIn: true }, { prompt: 'q' }, { history: [] }, stream, token());
+  assert.deepEqual(out.buttons.map((b) => b.command), ['flowrelay.signIn', 'flowrelay.setApiKey']);
+});
+
+test('an ended session offers the sign-in and no key', async () => {
+  const { out, stream } = fakeStream();
+  const api: AskStreamApi = { askStream: () => Promise.reject(sessionEnded()) };
+  const result = await handleChatRequest(deps(api), { prompt: 'q' }, { history: [] }, stream, token());
+  assert.equal(result.errorDetails?.message, 'Your Flow Relay session ended. Sign in again.');
+  assert.deepEqual(out.buttons.map((b) => b.command), ['flowrelay.signIn']);
+});
+
+test('a connection that cannot ask answers with a sentence and sends nothing', async () => {
+  const { out, stream } = fakeStream();
+  const api: AskStreamApi = { askStream: () => assert.fail('must not ask') };
+  const askRefusal = () => ({ text: 'You did not allow asking.', command: { command: 'flowrelay.signIn', title: 'Sign in again' } });
+  await handleChatRequest({ ...deps(api), askRefusal }, { prompt: 'q' }, { history: [] }, stream, token());
+  assert.deepEqual(out.markdown, ['You did not allow asking.']);
+  assert.equal(out.buttons[0].command, 'flowrelay.signIn');
 });
 
 test('follow-ups appear after a completed turn', async () => {

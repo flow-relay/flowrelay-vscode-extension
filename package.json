@@ -2,7 +2,7 @@
   "name": "flowrelay",
   "displayName": "Flow Relay",
   "description": "Context handoffs, project briefs and work tracking across your team's tools.",
-  "version": "1.12.0",
+  "version": "1.13.0",
   "publisher": "flowrelay",
   "license": "AGPL-3.0-or-later",
   "author": "Adriano Sorbello (atrisorb) <https://github.com/atrisorb>",
@@ -22,7 +22,8 @@
     "Other"
   ],
   "activationEvents": [
-    "onStartupFinished"
+    "onStartupFinished",
+    "onUri"
   ],
   "main": "./dist/extension.js",
   "contributes": {
@@ -32,6 +33,14 @@
         "title": "Get Started",
         "category": "Flow Relay",
         "icon": "$(compass)"
+      },
+      {
+        "command": "flowrelay.signIn",
+        "title": "Flow Relay: Sign In"
+      },
+      {
+        "command": "flowrelay.signOut",
+        "title": "Flow Relay: Sign Out"
       },
       {
         "command": "flowrelay.setApiKey",
@@ -218,22 +227,117 @@
       ]
     },
     "menus": {
+      "commandPalette": [
+        {
+          "command": "flowrelay.signIn",
+          "when": "flowrelay.canSignIn && flowrelay.auth != oauth"
+        },
+        {
+          "command": "flowrelay.signOut",
+          "when": "flowrelay.auth == oauth"
+        },
+        {
+          "command": "flowrelay.showPortfolio",
+          "when": "flowrelay.auth == oauth"
+        },
+        {
+          "command": "flowrelay.listUntrackedResources",
+          "when": "flowrelay.auth == oauth"
+        },
+        {
+          "command": "flowrelay.generateHandoff",
+          "when": "flowrelay.auth == none || flowrelay.canGenerate"
+        },
+        {
+          "command": "flowrelay.generateHandoffFromSource",
+          "when": "flowrelay.auth == none || flowrelay.canGenerate"
+        },
+        {
+          "command": "flowrelay.generateInsight",
+          "when": "flowrelay.auth == none || flowrelay.canGenerate"
+        },
+        {
+          "command": "flowrelay.generateReleaseNotes",
+          "when": "flowrelay.auth == none || flowrelay.canGenerate"
+        },
+        {
+          "command": "flowrelay.generatePlanReview",
+          "when": "flowrelay.auth == none || flowrelay.canGenerate"
+        },
+        {
+          "command": "flowrelay.askProject",
+          "when": "flowrelay.auth == none || flowrelay.canGenerate"
+        },
+        {
+          "command": "flowrelay.openAskPanel",
+          "when": "flowrelay.auth == none || flowrelay.canGenerate"
+        },
+        {
+          "command": "flowrelay.planWhatIf",
+          "when": "flowrelay.auth == none || flowrelay.canGenerate"
+        },
+        {
+          "command": "flowrelay.discordSendMessage",
+          "when": "flowrelay.auth == none || flowrelay.canWrite"
+        },
+        {
+          "command": "flowrelay.createWorkItemFromSelection",
+          "when": "flowrelay.auth == none || flowrelay.canWrite"
+        },
+        {
+          "command": "flowrelay.applyTemplate",
+          "when": "flowrelay.auth == none || flowrelay.canWrite"
+        },
+        {
+          "command": "flowrelay.requestChange",
+          "when": "flowrelay.auth == none || flowrelay.canWrite"
+        },
+        {
+          "command": "flowrelay.decideApproval",
+          "when": "flowrelay.auth == none || flowrelay.canWrite"
+        },
+        {
+          "command": "flowrelay.resolveSuggestion",
+          "when": "flowrelay.auth == none || flowrelay.canWrite"
+        },
+        {
+          "command": "flowrelay.createRaidEntry",
+          "when": "flowrelay.auth == none || flowrelay.canWrite"
+        },
+        {
+          "command": "flowrelay.deleteWorkItem",
+          "when": "flowrelay.auth == none || flowrelay.canWrite"
+        },
+        {
+          "command": "flowrelay.startWorkItem",
+          "when": "flowrelay.auth == none || flowrelay.canWrite"
+        },
+        {
+          "command": "flowrelay.updateWorkItemStatus",
+          "when": "flowrelay.auth == none || flowrelay.canWrite"
+        }
+      ],
       "view/title": [
         {
           "command": "flowrelay.refreshSidebar",
           "when": "view =~ /^flowrelay\\./",
           "group": "navigation"
+        },
+        {
+          "command": "flowrelay.signOut",
+          "when": "view == flowrelay.workspace && flowrelay.auth == oauth",
+          "group": "account@1"
         }
       ],
       "view/item/context": [
         {
           "command": "flowrelay.startWorkItem",
-          "when": "view == flowrelay.myWork && viewItem == workItem",
+          "when": "view == flowrelay.myWork && viewItem == workItem && flowrelay.canWrite",
           "group": "inline"
         },
         {
           "command": "flowrelay.updateWorkItemStatus",
-          "when": "view == flowrelay.myWork && viewItem == workItem",
+          "when": "view == flowrelay.myWork && viewItem == workItem && flowrelay.canWrite",
           "group": "workItem@1"
         }
       ]
@@ -243,8 +347,9 @@
       "properties": {
         "flowrelay.apiBaseUrl": {
           "type": "string",
+          "scope": "application",
           "default": "https://www.flowrelay.it",
-          "description": "Base URL for the Flow Relay API"
+          "description": "Base URL for the Flow Relay API. Only user settings apply. Must use https, except for localhost and 127.0.0.1."
         }
       }
     },
@@ -280,23 +385,43 @@
     "viewsWelcome": [
       {
         "view": "flowrelay.workspace",
-        "contents": "Connect your Flow Relay account to see the project of your API key here.\n[Set API key](command:flowrelay.setApiKey)\nCreate a key for one project in [Settings > API keys](https://www.flowrelay.it/settings#api-keys) on flowrelay.it: the extension works on that project. New here? [Open the getting started guide](command:flowrelay.getStarted).",
-        "when": "!flowrelay.hasApiKey"
+        "contents": "Sign in to Flow Relay to see your projects here.\n[Sign in](command:flowrelay.signIn)\nThe browser opens and you choose what the extension may do. You can also [use an API key](command:flowrelay.setApiKey), which works on one project. New here? [Open the getting started guide](command:flowrelay.getStarted).",
+        "when": "flowrelay.auth == none && flowrelay.canSignIn"
+      },
+      {
+        "view": "flowrelay.workspace",
+        "contents": "Connect Flow Relay to see your projects here. This editor cannot receive the Flow Relay sign-in from the browser, so connect with an API key.\n[Set API key](command:flowrelay.setApiKey)\nCreate a key for one project in [Settings > API keys](https://www.flowrelay.it/settings#api-keys) on flowrelay.it: the extension works on that project. New here? [Open the getting started guide](command:flowrelay.getStarted).",
+        "when": "flowrelay.auth == none && !flowrelay.canSignIn"
       },
       {
         "view": "flowrelay.myWork",
-        "contents": "Connect your Flow Relay account to see the items assigned to you here.\n[Set API key](command:flowrelay.setApiKey)\nCreate a key for one project in [Settings > API keys](https://www.flowrelay.it/settings#api-keys) on flowrelay.it: the extension works on that project. New here? [Open the getting started guide](command:flowrelay.getStarted).",
-        "when": "!flowrelay.hasApiKey"
+        "contents": "Sign in to Flow Relay to see the items assigned to you here.\n[Sign in](command:flowrelay.signIn)\nThe browser opens and you choose what the extension may do. You can also [use an API key](command:flowrelay.setApiKey), which works on one project. New here? [Open the getting started guide](command:flowrelay.getStarted).",
+        "when": "flowrelay.auth == none && flowrelay.canSignIn"
+      },
+      {
+        "view": "flowrelay.myWork",
+        "contents": "Connect Flow Relay to see the items assigned to you here. This editor cannot receive the Flow Relay sign-in from the browser, so connect with an API key.\n[Set API key](command:flowrelay.setApiKey)\nCreate a key for one project in [Settings > API keys](https://www.flowrelay.it/settings#api-keys) on flowrelay.it: the extension works on that project. New here? [Open the getting started guide](command:flowrelay.getStarted).",
+        "when": "flowrelay.auth == none && !flowrelay.canSignIn"
       },
       {
         "view": "flowrelay.handoffs",
-        "contents": "Connect your Flow Relay account to see the latest handoffs of your project here.\n[Set API key](command:flowrelay.setApiKey)\nCreate a key for one project in [Settings > API keys](https://www.flowrelay.it/settings#api-keys) on flowrelay.it: the extension works on that project. New here? [Open the getting started guide](command:flowrelay.getStarted).",
-        "when": "!flowrelay.hasApiKey"
+        "contents": "Sign in to Flow Relay to see the latest handoffs of your project here.\n[Sign in](command:flowrelay.signIn)\nThe browser opens and you choose what the extension may do. You can also [use an API key](command:flowrelay.setApiKey), which works on one project. New here? [Open the getting started guide](command:flowrelay.getStarted).",
+        "when": "flowrelay.auth == none && flowrelay.canSignIn"
+      },
+      {
+        "view": "flowrelay.handoffs",
+        "contents": "Connect Flow Relay to see the latest handoffs of your project here. This editor cannot receive the Flow Relay sign-in from the browser, so connect with an API key.\n[Set API key](command:flowrelay.setApiKey)\nCreate a key for one project in [Settings > API keys](https://www.flowrelay.it/settings#api-keys) on flowrelay.it: the extension works on that project. New here? [Open the getting started guide](command:flowrelay.getStarted).",
+        "when": "flowrelay.auth == none && !flowrelay.canSignIn"
       },
       {
         "view": "flowrelay.integrations",
-        "contents": "Connect your Flow Relay account to see the tools your project follows here.\n[Set API key](command:flowrelay.setApiKey)\nCreate a key for one project in [Settings > API keys](https://www.flowrelay.it/settings#api-keys) on flowrelay.it: the extension works on that project. New here? [Open the getting started guide](command:flowrelay.getStarted).",
-        "when": "!flowrelay.hasApiKey"
+        "contents": "Sign in to Flow Relay to see the tools your project follows here.\n[Sign in](command:flowrelay.signIn)\nThe browser opens and you choose what the extension may do. You can also [use an API key](command:flowrelay.setApiKey), which works on one project. New here? [Open the getting started guide](command:flowrelay.getStarted).",
+        "when": "flowrelay.auth == none && flowrelay.canSignIn"
+      },
+      {
+        "view": "flowrelay.integrations",
+        "contents": "Connect Flow Relay to see the tools your project follows here. This editor cannot receive the Flow Relay sign-in from the browser, so connect with an API key.\n[Set API key](command:flowrelay.setApiKey)\nCreate a key for one project in [Settings > API keys](https://www.flowrelay.it/settings#api-keys) on flowrelay.it: the extension works on that project. New here? [Open the getting started guide](command:flowrelay.getStarted).",
+        "when": "flowrelay.auth == none && !flowrelay.canSignIn"
       }
     ],
     "walkthroughs": [
@@ -308,7 +433,7 @@
           {
             "id": "connect",
             "title": "Connect your account",
-            "description": "Flow Relay reads the tools your team already uses and writes handoffs you can cite. Create an API key for one project in [Settings > API keys](https://www.flowrelay.it/settings#api-keys) on flowrelay.it, then paste it here. The extension works on that project. It stays in the editor secret storage.\n[Set API key](command:flowrelay.setApiKey)",
+            "description": "Flow Relay reads the tools your team already uses and writes handoffs you can cite. Sign in from your browser and choose what the extension may do: it reaches every project you can open. If you prefer a credential for one project, [use an API key](command:flowrelay.setApiKey). Both stay in the editor secret storage.\n[Sign in](command:flowrelay.signIn)",
             "media": {
               "image": {
                 "light": "media/pebble-bot.svg",
@@ -317,13 +442,32 @@
               "altText": "Pip, the Flow Relay relay drone, holding the baton"
             },
             "completionEvents": [
-              "onContext:flowrelay.hasApiKey"
-            ]
+              "onContext:flowrelay.auth == oauth",
+              "onContext:flowrelay.auth == key"
+            ],
+            "when": "flowrelay.canSignIn"
+          },
+          {
+            "id": "connectWithKey",
+            "title": "Connect your account",
+            "description": "This editor cannot receive the Flow Relay sign-in from the browser, so connect with an API key. Create an API key for one project in [Settings > API keys](https://www.flowrelay.it/settings#api-keys) on flowrelay.it, then paste it here. The extension works on that project. It stays in the editor secret storage.\n[Set API key](command:flowrelay.setApiKey)",
+            "media": {
+              "image": {
+                "light": "media/pebble-bot.svg",
+                "dark": "media/pebble-bot-dark-theme.svg"
+              },
+              "altText": "Pip, the Flow Relay relay drone, holding the baton"
+            },
+            "completionEvents": [
+              "onContext:flowrelay.auth == oauth",
+              "onContext:flowrelay.auth == key"
+            ],
+            "when": "!flowrelay.canSignIn"
           },
           {
             "id": "project",
-            "title": "Check your project",
-            "description": "An API key belongs to one project and Flow Relay selects it for you. Every command works on it and the status bar shows its name. To work on another project, set the key of that project.\n[Check the project](command:flowrelay.selectProject)",
+            "title": "Choose your project",
+            "description": "Every command works on the selected project and the status bar shows its name. Signed in, you pick any project you can open. An API key belongs to one project and Flow Relay selects it for you.\n[Choose the project](command:flowrelay.selectProject)",
             "media": {
               "image": {
                 "light": "media/pebble-bot.svg",
@@ -370,7 +514,7 @@
           {
             "id": "work",
             "title": "Pick up your work",
-            "description": "My work lists the items assigned to you in the project. Start one from the editor and Flow Relay links your commits to it.\n[Show my work](command:flowrelay.listMyWork)",
+            "description": "My work lists the items assigned to you: across all your projects when you are signed in, in one project with an API key. Start one from the editor and Flow Relay links your commits to it.\n[Show my work](command:flowrelay.listMyWork)",
             "media": {
               "image": {
                 "light": "media/pebble-bot.svg",

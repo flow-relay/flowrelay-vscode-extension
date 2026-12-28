@@ -12,6 +12,8 @@ class FakeDefinition {
   ) {}
 }
 
+const never = () => assert.fail('must not ask to connect');
+
 const host: McpHostLike = { Uri: { parse: (v) => ({ href: v }) }, McpHttpServerDefinition: FakeDefinition };
 
 test('mcpUrl trims trailing slashes', () => {
@@ -19,7 +21,7 @@ test('mcpUrl trims trailing slashes', () => {
 });
 
 test('provides one definition without a secret in it', async () => {
-  const provider = createMcpProvider(host, { baseUrl: () => 'https://www.flowrelay.it', version: '1.10.0', getKey: async () => 'fr_k', askForKey: async () => undefined });
+  const provider = createMcpProvider(host, { baseUrl: () => 'https://www.flowrelay.it', version: '1.10.0', getCredential: () => ({ mode: 'key', key: 'fr_k' }), connect: never });
   const [def] = (await provider.provideMcpServerDefinitions({} as never)) as unknown as FakeDefinition[];
   assert.equal(def.label, 'Flow Relay');
   assert.deepEqual(def.uri, { href: 'https://www.flowrelay.it/mcp' });
@@ -28,15 +30,21 @@ test('provides one definition without a secret in it', async () => {
 });
 
 test('resolve adds the bearer from the stored key', async () => {
-  const provider = createMcpProvider(host, { baseUrl: () => 'https://x.test', version: '1', getKey: async () => 'fr_secret', askForKey: async () => undefined });
+  const provider = createMcpProvider(host, { baseUrl: () => 'https://x.test', version: '1', getCredential: () => ({ mode: 'key', key: 'fr_secret' }), connect: never });
   const def = new FakeDefinition('Flow Relay', {});
   const resolved = (await provider.resolveMcpServerDefinition!(def, {} as never)) as unknown as FakeDefinition;
   assert.equal(resolved.headers.Authorization, 'Bearer fr_secret');
 });
 
-test('resolve asks for a key when none is stored and declines when none is given', async () => {
+test('signed in, resolve hands over no header so the editor runs its own OAuth', async () => {
+  const provider = createMcpProvider(host, { baseUrl: () => 'https://x.test', version: '1', getCredential: () => ({ mode: 'oauth' }), connect: never });
+  const resolved = (await provider.resolveMcpServerDefinition!(new FakeDefinition('x', {}, { Authorization: 'Bearer fr_old' }), {} as never)) as unknown as FakeDefinition;
+  assert.deepEqual(resolved.headers, {});
+});
+
+test('resolve asks to connect when nothing is stored and declines when the person does not', async () => {
   let asked = 0;
-  const provider = createMcpProvider(host, { baseUrl: () => 'https://x.test', version: '1', getKey: async () => undefined, askForKey: async () => (asked++ === 0 ? 'fr_new' : undefined) });
+  const provider = createMcpProvider(host, { baseUrl: () => 'https://x.test', version: '1', getCredential: () => ({ mode: 'none' }), connect: async () => (asked++ === 0 ? { mode: 'key', key: 'fr_new' } : { mode: 'none' }) });
   const first = (await provider.resolveMcpServerDefinition!(new FakeDefinition('x', {}), {} as never)) as unknown as FakeDefinition;
   assert.equal(first.headers.Authorization, 'Bearer fr_new');
   assert.equal(await provider.resolveMcpServerDefinition!(new FakeDefinition('x', {}), {} as never), undefined);

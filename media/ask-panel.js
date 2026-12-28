@@ -20,7 +20,7 @@
   ];
   var isMac = /Mac|iPhone|iPad/.test(navigator.platform || '');
 
-  var state = { hasKey: false, project: null, loadError: null, busy: false, activeThreadId: null, threads: [], turns: [], lastTurn: null };
+  var state = { connected: false, canSignIn: false, refusal: null, project: null, loadError: null, busy: false, activeThreadId: null, threads: [], turns: [], lastTurn: null };
   var draft = { tier: 'auto', text: '' };
   var live = null;
   var statusText = '';
@@ -173,21 +173,34 @@
 
   function emptyState(container) {
     var box = el('div', 'empty');
-    if (!state.hasKey) {
+    if (!state.connected && state.canSignIn) {
+      box.appendChild(el('h2', null, 'Connect Flow Relay'));
+      box.appendChild(el('p', null, 'Sign in to ask questions about your projects, or use the API key of one project.'));
+      var ways = el('div', 'empty-a');
+      ways.appendChild(button('btn primary', 'Sign in', function () { post({ type: 'signIn' }); }));
+      ways.appendChild(button('btn secondary', 'Use an API key', function () { post({ type: 'setApiKey' }); }));
+      box.appendChild(ways);
+    } else if (!state.connected) {
       box.appendChild(el('h2', null, 'Connect Flow Relay'));
       box.appendChild(el('p', null, 'Create an API key for one project in Settings > API keys on flowrelay.it, then set it here to ask questions about that project.'));
       box.appendChild(button('btn primary', 'Set API key', function () { post({ type: 'setApiKey' }); }));
     } else if (state.loadError) {
-      box.appendChild(el('h2', null, state.loadError.needsKey ? 'Set a new API key' : 'Your project did not load'));
+      box.appendChild(el('h2', null, state.loadError.needsSignIn ? 'Sign in again' : state.loadError.needsKey ? 'Set a new API key' : 'Your project did not load'));
       box.appendChild(el('p', null, state.loadError.message));
       var actions = el('div', 'empty-a');
-      if (state.loadError.needsKey) {
+      if (state.loadError.needsSignIn) {
+        actions.appendChild(button('btn primary', 'Sign in', function () { post({ type: 'signIn' }); }));
+      } else if (state.loadError.needsKey) {
         actions.appendChild(button('btn primary', 'Set API key', function () { post({ type: 'setApiKey' }); }));
         actions.appendChild(button('btn secondary', 'Open API keys', function () { post({ type: 'openApiKeys' }); }));
       } else {
         actions.appendChild(button('btn primary', 'Try again', function () { post({ type: 'ready' }); }));
       }
       box.appendChild(actions);
+    } else if (state.refusal) {
+      box.appendChild(el('h2', null, 'Asking is not allowed'));
+      box.appendChild(el('p', null, state.refusal.text));
+      box.appendChild(button('btn primary', state.refusal.title, function () { post({ type: state.refusal.type }); }));
     } else if (!state.project) {
       box.appendChild(el('h2', null, 'Choose a project'));
       box.appendChild(el('p', null, 'Flow Relay answers from the project you pick.'));
@@ -272,7 +285,7 @@
   }
 
   function canSend() {
-    return !state.busy && state.hasKey && !!state.project && draft.text.trim().length > 0;
+    return !state.busy && state.connected && !state.refusal && !!state.project && draft.text.trim().length > 0;
   }
 
   function submit() {
@@ -312,7 +325,7 @@
     app.appendChild(status);
 
     var layout = el('div', 'layout');
-    if (state.hasKey && state.project) layout.appendChild(threadList());
+    if (state.connected && state.project) layout.appendChild(threadList());
     var main = el('main', 'main');
     var scroller = el('div', 'scroller');
     scroller.id = 'scroller';
@@ -323,7 +336,7 @@
     renderTurns(scroller);
     renderLive(scroller);
     main.appendChild(scroller);
-    if (state.hasKey && state.project) main.appendChild(composer());
+    if (state.connected && state.project && !state.refusal) main.appendChild(composer());
     layout.appendChild(main);
     app.appendChild(layout);
 
@@ -349,7 +362,7 @@
     switch (m.type) {
       case 'state':
         state = {
-          hasKey: !!m.hasKey, project: m.project, loadError: m.loadError || null, busy: !!m.busy, activeThreadId: m.activeThreadId,
+          connected: !!m.connected, canSignIn: !!m.canSignIn, refusal: m.refusal || null, project: m.project, loadError: m.loadError || null, busy: !!m.busy, activeThreadId: m.activeThreadId,
           threads: m.threads || [], turns: m.turns || [], lastTurn: m.lastTurn || null
         };
         if (!state.busy) live = null;
